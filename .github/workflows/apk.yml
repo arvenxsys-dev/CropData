@@ -2,7 +2,7 @@ name: APK de prueba
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["cropdata/**", "main.py", "buildozer.spec", "recursos/**", "tools/probar_apk.sh", ".github/workflows/apk.yml"]
+    paths: ["cropdata/**", "main.py", "buildozer.spec", "recursos/**", "tools/probar_apk.sh", "tools/firmar_apk.sh", ".github/workflows/apk.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,6 +53,10 @@ jobs:
           echo "APP_ANDROID_SKIP_UPDATE=True" >> "$GITHUB_ENV"
       - name: Compilar
         run: buildozer android debug
+      - name: Firma fija
+        env:
+          FIRMA_APK: ${{ secrets.FIRMA_APK }}
+        run: APKSIGNER="$APP_ANDROID_SDK_PATH/build-tools/35.0.0/apksigner" bash tools/firmar_apk.sh bin/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: cropdata-apk

@@ -16,6 +16,7 @@ python main.py
 - `cropdata/data/`: datos reales de Malalhue incluidos para abrir sin conexión.
 - `tools/`: descarga de datos y capturas. Requiere `numpy omfiles s3fs rasterio matplotlib`.
 - Pruebas: `python -m unittest tests.test_indicadores` y `xvfb-run python tools/probar_toques.py`
+- Firma: el secreto de GitHub `FIRMA_APK` mantiene la misma firma entre versiones (`tools/firmar_apk.sh`).
 - APK: `.github/workflows/apk.yml` compila y prueba en un emulador (`tools/probar_apk.sh`).
 
 Regenerar los datos incluidos:

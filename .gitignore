@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .buildozer/
 bin/
+*.p12
+*.jks
+*.keystore
+FIRMA_APK*
