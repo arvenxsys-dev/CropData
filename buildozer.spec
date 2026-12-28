@@ -1,0 +1,33 @@
+[app]
+title = CropData
+package.name = cropdata
+package.domain = cl.arvenx
+version = 0.1.0
+
+source.dir = .
+source.include_exts = py,png,json
+source.exclude_dirs = tests, tools, .github, .git, bin, .buildozer
+
+# KivyMD 2.0 pide materialyoucolor >= 3.0.3; la receta de p4a trae 2.0.10, por eso va fijada.
+requirements = python3,kivy,kivymd==2.0.0,materialyoucolor==3.1.2,materialshapes==1.2,asynckivy==0.6.4,asyncgui==0.6.3,pillow,kivy_garden.mapview==1.0.6,requests,urllib3,idna,certifi,charset_normalizer,filetype
+
+icon.filename = %(source.dir)s/recursos/icono.png
+icon.adaptive_foreground.filename = %(source.dir)s/recursos/icono_frente.png
+icon.adaptive_background.filename = %(source.dir)s/recursos/icono_fondo.png
+presplash.filename = %(source.dir)s/recursos/inicio.png
+android.presplash_color = #b3124a
+
+orientation = portrait
+fullscreen = 0
+android.permissions = android.permission.INTERNET
+# API 35 obliga a dibujar bajo la barra de estado; 34 la respeta.
+android.api = 34
+android.minapi = 24
+android.archs = arm64-v8a
+android.allow_backup = True
+android.accept_sdk_license = True
+p4a.branch = v2026.05.09
+
+[buildozer]
+log_level = 2
+warn_on_root = 0
