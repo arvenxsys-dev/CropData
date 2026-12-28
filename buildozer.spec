@@ -26,6 +26,9 @@ android.minapi = 24
 android.archs = arm64-v8a
 android.allow_backup = True
 android.accept_sdk_license = True
+# Deben existir aquí para que el flujo de GitHub pueda cambiarlas con variables APP_ANDROID_*.
+android.sdk_path =
+android.skip_update = False
 p4a.branch = v2026.05.09
 
 [buildozer]
