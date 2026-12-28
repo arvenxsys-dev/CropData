@@ -84,6 +84,15 @@ class DatosDemo(unittest.TestCase):
         self.assertEqual(set(p), {"ecmwf_ifs025", "gfs_seamless"})
         self.assertTrue(all(len(x["h"]) == 24 for v in p.values() for x in v))
 
+    def test_pronostico_sin_radiacion_y_corto(self):
+        n = 72
+        h = {"time": [f"2026-12-{28 + i // 24}T{i % 24:02d}:00" for i in range(n)]}
+        h["temperature_2m_jma_seamless"] = [10.0] * 48 + [None] * 24
+        h["precipitation_jma_seamless"] = [0.5] * n
+        h["shortwave_radiation_jma_seamless"] = [None] * n
+        p = fuentes.leer_pronostico({"hourly": h})
+        self.assertEqual([(d["f"], d["pp"]) for d in p["jma_seamless"]], [("2026-12-28", 12), ("2026-12-29", 12)])
+
     def test_error_de_cupo(self):
         r = mock.Mock(status_code=429, json=lambda: {"error": True, "reason": "Daily API request limit exceeded."})
         with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):

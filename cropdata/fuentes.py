@@ -43,9 +43,9 @@ def buscar(nombre):
              "lat": x["latitude"], "lon": x["longitude"]} for x in d.get("results", [])]
 
 
-def a_dias(horas, lat, alt, sufijo=""):
+def a_dias(horas, lat, alt):
     """Convierte la respuesta horaria en resúmenes diarios; omite días incompletos."""
-    col = {k: horas.get(v + sufijo) for k, v in VARS.items()}
+    col = {k: horas.get(v) for k, v in VARS.items()}
     out = []
     for i in range(0, len(horas["time"]) - 23, 24):
         h = {k: v[i:i + 24] for k, v in col.items() if v}
@@ -70,10 +70,22 @@ def clima(lat, lon, hoy=None):
 def pronostico(lat, lon):
     """{modelo: días}; incluye los 7 días previos para empalmar con ERA5."""
     d = _get("api", "forecast", latitude=lat, longitude=lon, timezone=HUSO, past_days=7, forecast_days=16,
-             hourly=",".join(v for k, v in VARS.items() if k != "hs"), models=",".join(MODELOS), wind_speed_unit="ms")
+             hourly=f"{VARS['t']},{VARS['pp']}", models=",".join(MODELOS))
     return leer_pronostico(d, lat)
 
 
-def leer_pronostico(d, lat):
-    p = {m: a_dias(d["hourly"], lat, d["elevation"], "_" + m) for m in MODELOS}
-    return {m: v for m, v in p.items() if v}
+def leer_pronostico(d, lat=None):
+    """Solo exige temperatura y lluvia: varios modelos no entregan radiación o la cortan antes."""
+    h, out = d["hourly"], {}
+    for m in MODELOS:
+        t, pp = h.get(f"{VARS['t']}_{m}"), h.get(f"{VARS['pp']}_{m}")
+        if not t or not pp:
+            continue
+        dias = []
+        for i in range(0, len(h["time"]) - 23, 24):
+            a, b = t[i:i + 24], pp[i:i + 24]
+            if None not in a and None not in b:
+                dias.append({"f": h["time"][i][:10], "tn": min(a), "tx": max(a), "pp": sum(b), "h": [round(x * 10) for x in a]})
+        if dias:
+            out[m] = dias
+    return out

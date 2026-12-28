@@ -192,7 +192,7 @@ class CropDataApp(MDApp):
     # --- lugar, cultivo y series -------------------------------------------
     def usar_lugar(self, lugar, pron=None):
         self.lugar = lugar
-        self.pron, self.pron_fecha = {}, None
+        self.pron, self.pron_fecha, self.pron_muestra = {}, None, bool(pron)
         if pron:
             self.pron = fuentes.leer_pronostico(pron, lugar["lat"])
             self.pron_fecha = pron.get("emitido")
@@ -288,7 +288,9 @@ class CropDataApp(MDApp):
         Selector(f"Comparar {I.nombre(self.sel)} con", op, self.contra, lambda v: self.elegir("contra", v)).open()
 
     def abrir_modelos(self):
-        op = [(k, n, d if k in self.pron else f"{d}. No está en los datos guardados: toca Actualizar.")
+        falta = ("No está en la muestra incluida: toca Actualizar." if self.pron_muestra
+                 else "No entregó datos completos para este lugar.")
+        op = [(k, n, d if k in self.pron else f"{d}. {falta}")
               for k, (n, d) in fuentes.MODELOS.items()]
         op.append(("meteoblue", "meteoblue", "Servicio propietario: requiere una clave propia. Aún no conectado."))
         Selector("Modelo de pronóstico", op, self.modelo_pron,
@@ -440,7 +442,7 @@ class CropDataApp(MDApp):
                 return
             self.aviso_pron = e or ""
             if r:
-                self.pron, self.pron_fecha = r, date.today().isoformat()
+                self.pron, self.pron_fecha, self.pron_muestra = r, date.today().isoformat(), False
             self.pintar()
         self.en_hilo(lambda: fuentes.pronostico(lugar["lat"], lugar["lon"]), listo)
 
@@ -543,18 +545,27 @@ class CropDataApp(MDApp):
                           G.Pronostico([(fecha(date.fromisoformat(d["f"]), True), d["tn"], d["tx"], d["pp"]) for d in ds]),
                           texto(f"{centro}. Descargado el {fecha(emit)}. Después del día 7 es solo una tendencia.", 12, G.SUAVE))
         else:
-            yield tarjeta(texto(f"{nom} no está en los datos guardados. Toca Actualizar para bajarlo.", 14))
+            yield tarjeta(texto(f"{nom} no está en la muestra incluida. Toca Actualizar para bajarlo." if self.pron_muestra
+                                else f"{nom} no entregó datos completos para este lugar.", 14))
         c = self.cultivo()
         filas = [texto("Los modelos, lado a lado", 16, bold=True),
-                 texto(f"Suma de 7 días. GD con base {fmt(c['tb'], 1)} °C de {c['nombre'].lower()}.", 12, G.SUAVE)]
+                 texto(f"Próximos 7 días. GD con base {fmt(c['tb'], 1)} °C de {c['nombre'].lower()}.", 12, G.SUAVE)]
         celda = lambda *t: caja(*[texto(x, 13, bold=i == 0, halign="left" if i == 0 else "right",
-                                        size_hint_x=1.4 if i == 0 else 1) for i, x in enumerate(t)], orient="horizontal")
+                                        size_hint_x=1.5 if i == 0 else 1) for i, x in enumerate(t)], orient="horizontal")
         filas.append(celda("Modelo", "Lluvia", "Máxima", "Mínima", "GD"))
+        corto = False
         for k, v in futuro.items():
             v = v[:7]
-            filas.append(celda(fuentes.MODELOS[k][0], f"{fmt(sum(d['pp'] for d in v), 1)} mm",
+            if not v:
+                continue
+            corto |= len(v) < 7
+            filas.append(celda(fuentes.MODELOS[k][0] + (f" ({len(v)} d)" if len(v) < 7 else ""),
+                               f"{fmt(sum(d['pp'] for d in v), 1)} mm",
                                f"{fmt(max(d['tx'] for d in v))} °C", f"{fmt(min(d['tn'] for d in v))} °C",
                                fmt(sum(I.gdd_dia(d["h"], c["tb"], c["tu"]) for d in v))))
+        if corto:
+            filas.append(texto("Entre paréntesis, los modelos que pronostican menos de 7 días: su lluvia y sus GD "
+                               "no son comparables con el resto.", 12, G.SUAVE))
         yield tarjeta(*filas)
 
     def satelite(self):
