@@ -1,7 +1,7 @@
 # CropData
 
 App KivyMD que compara temporadas de clima (mayo–abril) para frutales en cualquier punto del hemisferio sur,
-contra el promedio de las últimas cinco o entre sí. Estado: **prototipo**, sin APK.
+contra el promedio de las últimas cinco o entre sí. Estado: **prototipo**, con APK de prueba.
 
 ```bash
 pip install -r requirements.txt
@@ -15,7 +15,8 @@ python main.py
 - `cropdata/ui/`: pantallas, mapa y gráficos.
 - `cropdata/data/`: datos reales de Malalhue incluidos para abrir sin conexión.
 - `tools/`: descarga de datos y capturas. Requiere `numpy omfiles s3fs rasterio matplotlib`.
-- Pruebas: `python -m unittest tests.test_indicadores`
+- Pruebas: `python -m unittest tests.test_indicadores` y `xvfb-run python tools/probar_toques.py`
+- APK: `.github/workflows/apk.yml` compila y prueba en un emulador (`tools/probar_apk.sh`).
 
 Regenerar los datos incluidos:
 
@@ -27,8 +28,7 @@ python tools/generar_demo.py ndvi ndvi.npz
 ```
 
 Limitaciones: el clima es de reanálisis, no de estación. El NDVI solo existe para Malalhue. Las cosechas
-incluidas son ejemplos inventados. Open-Meteo es gratis solo para uso no comercial. La descarga conjunta de los
-siete modelos de pronóstico no se ha verificado en vivo.
+incluidas son ejemplos inventados. Open-Meteo es gratis solo para uso no comercial.
 
 Datos: Copernicus Climate Change Service (ERA5/ERA5-Land) y modelos nacionales vía Open-Meteo (CC BY 4.0);
 Copernicus Sentinel-2 vía Element 84 / AWS; mapas © Esri y colaboradores.

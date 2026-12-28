@@ -25,6 +25,8 @@ tocar 270 75 12; foto mapa
 tocar 500 480 4; foto punto      # elige otro punto del mapa
 tocar 500 935 30; foto analisis  # "Analizar este lugar": baja clima y pronóstico
 tocar 500 940 5; foto pronostico2
+adb shell input swipe 500 1700 500 500 400; sleep 3; foto modelos
+grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-9.]+" | tail -1); echo "PUNTO CONSULTADO $grep_punto"
 VIVO=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d > prueba/logcat.txt
 echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:" prueba/logcat.txt | grep -v extracting | tail -150

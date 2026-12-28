@@ -99,10 +99,18 @@ class Mapa(MapView):
     def __init__(self, tocar, **k):
         super().__init__(**k)
         self.tocar = tocar
+        self.paneles = []  # widgets encima del mapa: sus toques no son del mapa
+
+    def on_touch_down(self, t):
+        if any(p.collide_point(*t.pos) for p in self.paneles):
+            return False
+        if self.collide_point(*t.pos):
+            t.ud["en_mapa"] = True
+        return super().on_touch_down(t)
 
     def on_touch_up(self, t):
         quieto = abs(t.x - t.ox) + abs(t.y - t.oy) < dp(8)
-        if quieto and self.collide_point(*t.pos) and not t.is_mouse_scrolling and t.grab_current is None:
+        if t.ud.get("en_mapa") and quieto and not t.is_mouse_scrolling:
             c = self.get_latlon_at(t.x - self.x, t.y - self.y)
             self.tocar(c.lat, c.lon)
         return super().on_touch_up(t)
@@ -283,6 +291,7 @@ class CropDataApp(MDApp):
                                  md_bg_color=G.FONDO, radius=[dp(18), dp(18), 0, 0], pos_hint={"y": 0})
         fl.add_widget(self.arriba)
         fl.add_widget(self.abajo)
+        self.mapa.paneles = [self.arriba, self.abajo]
         self.mv.add_widget(fl)
         self.campo = MDTextField(MDTextFieldHintText(text="Buscar ciudad, pueblo o sector"), mode="outlined")
         self.campo.bind(on_text_validate=lambda *_: self.buscar())
