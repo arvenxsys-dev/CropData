@@ -33,6 +33,12 @@ jobs:
             .buildozer
           key: buildozer-${{ hashFiles('buildozer.spec') }}
           restore-keys: buildozer-
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-p4a-2026.05.09
       - name: Herramientas
         run: |
           sudo apt-get update
@@ -53,7 +59,14 @@ jobs:
           echo "APP_ANDROID_SDK_PATH=$SDK" >> "$GITHUB_ENV"
           echo "APP_ANDROID_SKIP_UPDATE=True" >> "$GITHUB_ENV"
       - name: Compilar
-        run: buildozer android debug
+        # Maven Central a veces responde 429 a los servidores de GitHub: se reintenta con pausas.
+        run: |
+          for pausa in 60 120 240; do
+            buildozer android debug && exit 0
+            echo "::warning::Falló la compilación; nuevo intento en $pausa s"
+            sleep "$pausa"
+          done
+          buildozer android debug
       - name: Firma fija
         env:
           FIRMA_APK: ${{ secrets.FIRMA_APK }}
