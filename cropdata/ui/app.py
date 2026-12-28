@@ -38,7 +38,6 @@ ROTULO = {"tm": ("Temperatura media, °C", 0), "vpd": ("DPV diurno medio, kPa", 
 ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/%s/MapServer/tile/{z}/{y}/{x}"
 CAPAS = {"Mapa": ("World_Topo_Map", "topo"), "Satélite": ("World_Imagery", "sat")}
 DIAS = "lun mar mié jue vie sáb dom".split()
-CLARO = G.hx("#f7f2f3")
 
 
 def fecha(f, sem=False):
@@ -73,15 +72,20 @@ class Boton(ButtonBehavior, MDBoxLayout):
 
 
 class Selector(ModalView):
-    """Lista a pantalla casi completa: opciones = [(valor, título, detalle)]."""
+    """Lista a pantalla casi completa: opciones = [(valor, título, detalle)]. muestras: {valor: color}."""
 
-    def __init__(self, titulo, opciones, actual, elegir, **k):
+    def __init__(self, titulo, opciones, actual, elegir, muestras=None, **k):
         super().__init__(size_hint=(.94, .86), background_color=(0, 0, 0, .5), background="", **k)
         col = caja(texto(titulo, 20, bold=True), sep=6, padding=dp(16))
         for v, t, d in opciones:
             f = Boton(orientation="vertical", adaptive_height=True, padding=(dp(12), dp(10)), spacing=dp(2),
-                      radius=[dp(12)] * 4, md_bg_color=G.hx("#fbe3ea") if v == actual else CLARO)
-            f.add_widget(texto(t, 16, bold=True))
+                      radius=[dp(12)] * 4, md_bg_color=G.TINTE if v == actual else G.CLARO)
+            if muestras:
+                m = MDBoxLayout(md_bg_color=muestras[v], radius=[dp(8)] * 4, size_hint=(None, None), size=(dp(64), dp(28)))
+                f.add_widget(caja(m, texto(t + (" (en uso)" if v == actual else ""), 16, bold=True,
+                                           pos_hint={"center_y": .5}), orient="horizontal", sep=14))
+            else:
+                f.add_widget(texto(t, 16, bold=True))
             if d:
                 f.add_widget(texto(d, 12, G.SUAVE))
             f.bind(on_release=lambda _, v=v: (self.dismiss(), elegir(v)))
@@ -121,13 +125,17 @@ class CropDataApp(MDApp):
 
     def build(self):
         self.theme_cls.theme_style = "Light"
-        self.theme_cls.primary_palette = "Crimson"
-        Window.clearcolor = CLARO
         self.dir = Path(self.user_data_dir)
         self.guardado = self.leer("estado.json", {})
         self.registros = self.leer("cosechas.json", {})
         if not isinstance(self.registros, dict):
             self.registros = {}
+        self.tema = self.guardado.get("tema", "hoja")
+        if self.tema not in G.TEMAS:
+            self.tema = "hoja"
+        G.usar_tema(self.tema)
+        self.theme_cls.primary_palette = G.TEMAS[self.tema][2]
+        Window.clearcolor = G.CLARO
         self.clave = self.guardado.get("cultivo", "frambuesa")
         if self.clave not in CULTIVOS:
             self.clave = "frambuesa"
@@ -154,9 +162,9 @@ class CropDataApp(MDApp):
                       ("Cosecha", "fruit-cherries")):
             self.barra.add_widget(MDNavigationItem(MDNavigationItemIcon(icon=ic), MDNavigationItemLabel(text=n),
                                                    active=n == "Resumen"))
-        raiz = MDBoxLayout(orientation="vertical", md_bg_color=CLARO)
+        self.raiz = raiz = MDBoxLayout(orientation="vertical", md_bg_color=G.CLARO)
         self.cab = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8),
-                               padding=(dp(14), dp(14), dp(14), dp(12)), md_bg_color=G.FRAMBUESA)
+                               padding=(dp(14), dp(14), dp(14), dp(12)), md_bg_color=G.PRIMARIO)
         for w in (self.cab, self.sm, self.barra):
             raiz.add_widget(w)
         self.crear_mapa()
@@ -211,7 +219,19 @@ class CropDataApp(MDApp):
     def recalcular(self):
         c = self.cultivo()
         self.m.fijar_cultivo(c["tb"], c["tu"], c["ref"])
-        self.escribir("estado.json", {"cultivo": self.clave, "bases": self.bases})
+        self.guardar_estado()
+        self.pintar()
+
+    def guardar_estado(self):
+        self.escribir("estado.json", {"cultivo": self.clave, "bases": self.bases, "tema": self.tema})
+
+    def elegir_tema(self, t):
+        self.tema = t
+        G.usar_tema(t)
+        self.theme_cls.primary_palette = G.TEMAS[t][2]
+        Window.clearcolor = self.raiz.md_bg_color = G.CLARO
+        self.cab.md_bg_color = G.PRIMARIO
+        self.guardar_estado()
         self.pintar()
 
     def elegir_serie(self, a):
@@ -230,14 +250,22 @@ class CropDataApp(MDApp):
         self.pintar()
 
     def boton(self, s, activo, accion, claro=False, icono=None, **k):
-        fondo = (G.FONDO if claro else G.FRAMBUESA) if activo else (G.hx("#c4376a") if claro else G.hx("#efe5e8"))
-        tinta = (G.FRAMBUESA if claro else G.FONDO) if activo else (G.FONDO if claro else G.TINTA)
+        fondo = (G.FONDO if claro else G.PRIMARIO) if activo else (G.FICHA if claro else G.BOTON)
+        tinta = (G.PRIMARIO if claro else G.FONDO) if activo else (G.FONDO if claro else G.TINTA)
         b = Boton(md_bg_color=fondo, radius=[dp(12)] * 4, size_hint_y=None, height=dp(44), padding=(dp(6), 0), **k)
         if icono:
             b.add_widget(MDIcon(icon=icono, theme_text_color="Custom", text_color=tinta, size_hint_x=None, width=dp(26),
                                 pos_hint={"center_y": .5}))
         b.add_widget(MDLabel(text=s, halign="center", theme_font_size="Custom", font_size="13sp", bold=activo,
                              theme_text_color="Custom", text_color=tinta, shorten=True, shorten_from="right"))
+        b.bind(on_release=lambda *_: accion())
+        return b
+
+    def boton_icono(self, icono, accion):
+        b = Boton(md_bg_color=G.FICHA, radius=[dp(12)] * 4, size_hint=(None, None), size=(dp(44), dp(44)),
+                  padding=(dp(10), 0))
+        b.add_widget(MDIcon(icon=icono, halign="center", theme_text_color="Custom", text_color=G.FONDO,
+                            pos_hint={"center_y": .5}, size_hint_x=1))
         b.bind(on_release=lambda *_: accion())
         return b
 
@@ -248,6 +276,10 @@ class CropDataApp(MDApp):
         Selector("Elige el cultivo", [
             (k, f"{v[0]}: base {fmt(self.bases.get(k, v[1]), 1)} °C" + (f", tope {fmt(v[2], 1)} °C" if v[2] else ""),
              f"{v[4]}. {v[5]}") for k, v in CULTIVOS.items()], self.clave, self.elegir_cultivo).open()
+
+    def abrir_temas(self):
+        Selector("Color de la app", [(k, n, "") for k, (n, _, _) in G.TEMAS.items()], self.tema, self.elegir_tema,
+                 {k: G.hx(c) for k, (_, c, _) in G.TEMAS.items()}).open()
 
     def abrir_contra(self):
         op = [(PROM, "Promedio de las últimas 5 temporadas",
@@ -266,7 +298,8 @@ class CropDataApp(MDApp):
         self.cab.clear_widgets()
         self.cab.add_widget(self.fila([
             self.boton(self.lugar["nombre"], True, self.abrir_mapa, True, "map-marker", size_hint_x=1.15),
-            self.boton(self.cultivo()["nombre"], True, self.abrir_cultivos, True, "fruit-cherries")]))
+            self.boton(self.cultivo()["nombre"], True, self.abrir_cultivos, True, "fruit-cherries"),
+            self.boton_icono("palette-outline", self.abrir_temas)]))
         self.cab.add_widget(self.fila([
             self.boton(I.nombre(a)[2:], a == self.sel, lambda a=a: self.elegir_serie(a), True) for a in self.m.anios]))
         self.cab.add_widget(self.boton(f"Comparar con: {self.m.nombre(self.contra)}", False, self.abrir_contra, True,
@@ -322,7 +355,7 @@ class CropDataApp(MDApp):
         self.arriba.add_widget(self.boton("Buscar", True, self.buscar, icono="magnify"))
         for h in self.hallados[:5]:
             f = Boton(orientation="vertical", adaptive_height=True, padding=(dp(12), dp(8)), radius=[dp(10)] * 4,
-                      md_bg_color=CLARO)
+                      md_bg_color=G.CLARO)
             f.add_widget(texto(h["nombre"], 15, bold=True))
             f.add_widget(texto(h["detalle"], 12, G.SUAVE))
             f.bind(on_release=lambda _, h=h: self.ir_a(h))
@@ -332,7 +365,7 @@ class CropDataApp(MDApp):
         self.abajo.add_widget(texto(p["nombre"], 18, bold=True))
         self.abajo.add_widget(texto(f"{p['detalle']}  {fmt(p['lat'], 3)}, {fmt(p['lon'], 3)}".strip(), 13, G.SUAVE))
         if self.estado:
-            self.abajo.add_widget(texto(self.estado, 14, G.FRAMBUESA))
+            self.abajo.add_widget(texto(self.estado, 14, G.PRIMARIO))
         self.abajo.add_widget(self.boton("Analizar este lugar", True, self.analizar))
 
     def marcar(self, lat, lon, nombre="Punto elegido", detalle=""):
@@ -434,7 +467,7 @@ class CropDataApp(MDApp):
             yield tarjeta(texto(f"Temporada en curso {I.nombre(m.actual)}", 13, G.SUAVE),
                           texto(f"La suma térmica de cosecha {como} {fecha(f)}.", 16, bold=True),
                           texto(f"{fmt(m.meta())} GD, lo que el promedio junta al {fecha(prom)} "
-                                "(inicio aproximado de cosecha).", 12, G.SUAVE), color=G.hx("#fbe3ea"))
+                                "(inicio aproximado de cosecha).", 12, G.SUAVE), color=G.TINTE)
         filas = [texto(f"{I.nombre(a)} contra {m.nombre(b)}", 15, bold=True),
                  texto("Naranja: más alto. Azul: más bajo." +
                        (" Solo hasta el último día con datos." if m.en_curso(a) or b != PROM and m.en_curso(b) else ""),
@@ -452,7 +485,7 @@ class CropDataApp(MDApp):
         yield caja(*[self.fila([self.boton(n, v == self.var, lambda v=v: self.elegir("var", v)) for n, v in g])
                      for g in (ks[:3], ks[3:])], sep=6)
         otras = [x for x in m.anios if x not in (a, b)]
-        ley = texto(f"Rojo: {I.nombre(a)}. Negro cortado: {m.nombre(b)}. Gris: otras temporadas.", 12, G.SUAVE)
+        ley = texto(f"Línea de color: {I.nombre(a)}. Negro cortado: {m.nombre(b)}. Gris: otras temporadas.", 12, G.SUAVE)
         barras = lambda f: [(I.nombre(x), f(x), x) for x in m.anios]
         if self.var == "gdd":
             c = self.cultivo()
@@ -589,7 +622,7 @@ class CropDataApp(MDApp):
                      ("kg", "Rendimiento (kg/ha)")):
             campos[k] = MDTextField(MDTextFieldHintText(text=h), mode="outlined")
         yield tarjeta(texto(f"Agregar cosecha de {self.cultivo()['nombre'].lower()}", 16, bold=True), *campos.values(),
-                      *([texto(self.aviso, 13, G.FRAMBUESA)] if self.aviso else []),
+                      *([texto(self.aviso, 13, G.PRIMARIO)] if self.aviso else []),
                       self.fila([self.boton("Guardar cosecha", True, lambda: self.guardar(campos))]))
 
     def guardar(self, c):

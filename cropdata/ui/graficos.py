@@ -7,9 +7,28 @@ from kivy.utils import get_color_from_hex as hx
 
 FONDO, TINTA, SUAVE = hx("#ffffff"), hx("#231a1e"), hx("#6b5d63")
 REJA, GRIS = hx("#ece6e8"), hx("#c9bfc3")
-FRAMBUESA, NORMAL = hx("#b3124a"), hx("#3d3438")
+NORMAL = hx("#3d3438")
 SOBRE, BAJO = hx("#d9622b"), hx("#257de0")
 MESES = ["may", "jun", "jul", "ago", "sep", "oct", "nov", "dic", "ene", "feb", "mar", "abr"]
+# clave: (nombre, color principal, paleta de KivyMD para la barra inferior)
+TEMAS = {
+    "hoja": ("Verde hoja", "#1f6b43", "Green"),
+    "frambuesa": ("Frambuesa", "#b3124a", "Crimson"),
+    "lluvia": ("Azul lluvia", "#1d5c8a", "Steelblue"),
+    "arandano": ("Arándano", "#4b3f8f", "Slateblue"),
+    "tierra": ("Tierra", "#7a4a2b", "Sienna"),
+}
+
+
+def usar_tema(clave):
+    """Fija los colores que dependen del tema: principal y sus mezclas con blanco."""
+    global PRIMARIO, FICHA, TINTE, BOTON, CLARO
+    PRIMARIO = hx(TEMAS[clave][1])
+    mezcla = lambda f: [c * f + 1 - f for c in PRIMARIO[:3]] + [1]
+    FICHA, TINTE, BOTON, CLARO = mezcla(.84), mezcla(.13), mezcla(.10), mezcla(.04)
+
+
+usar_tema("hoja")
 INICIO_MES = [0, 31, 61, 92, 123, 153, 184, 214, 245, 276, 304, 335]
 
 
@@ -74,7 +93,7 @@ class Lineas(Lienzo):
             for s, t in series:
                 if t != tipo or not s:
                     continue
-                Color(*{"otra": GRIS, "normal": NORMAL, "sel": FRAMBUESA}[t])
+                Color(*{"otra": GRIS, "normal": NORMAL, "sel": PRIMARIO}[t])
                 p = [c for x, y in s for c in (fx(x), fy(y))]
                 if t == "normal":
                     self._guiones(p)
@@ -123,7 +142,7 @@ class BarrasMes(Lienzo):
         w = (R - L) / 12
         for i in range(12):
             if v[i]:
-                Color(*FRAMBUESA)
+                Color(*PRIMARIO)
                 h, r = v[i] / hi * (T - B), min(dp(4), v[i] / hi * (T - B))
                 RoundedRectangle(pos=(L + i * w + dp(4), B), size=(w - dp(8), h), radius=[r, r, 0, 0])
             if n[i] is not None:
@@ -176,7 +195,7 @@ class BarrasTemporada(Lienzo):
                 self.texto("sin dato", c + dp(6), y, tam=12)
                 continue
             w = v * esc
-            Color(*(FRAMBUESA if s == sel else GRIS))
+            Color(*(PRIMARIO if s == sel else GRIS))
             r = min(dp(4), abs(w))
             RoundedRectangle(pos=(c if w >= 0 else c + w, y - dp(6)), size=(abs(w), dp(12)),
                              radius=[0, r, r, 0] if w >= 0 else [r, 0, 0, r])
@@ -208,7 +227,7 @@ class Pronostico(Lienzo):
             Color(*REJA)
             Line(points=[self.x, y - dp(self.FILA / 2), self.right, y - dp(self.FILA / 2)], width=1)
             self.texto(rot, self.x, y, color=TINTA, tam=12)
-            Color(*FRAMBUESA)
+            Color(*PRIMARIO)
             RoundedRectangle(pos=(fx(a), y - dp(4)), size=(max(fx(b) - fx(a), dp(8)), dp(8)), radius=[dp(4)])
             self.texto(fmt(a), fx(a) - dp(5), y, ax=1, tam=11)
             self.texto(fmt(b), fx(b) + dp(5), y, color=TINTA, tam=12)

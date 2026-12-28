@@ -38,6 +38,7 @@ PASOS = [("resumen", ver("Resumen"), .6), ("comparar", ver("Resumen", contra=202
          ("vpd", ver("Clima", var="vpd"), .6), ("pron", ver("Pronóstico"), .6), ("pron2", ver("Pronóstico", 0), .6),
          ("ndvi", ver("NDVI"), .6), ("cosecha", ver("Cosecha"), .6),
          ("cultivos", lambda: app.abrir_cultivos(), .6), ("modelos", lambda: (cerrar(), app.abrir_modelos()), .6),
+         ("temas", lambda: (cerrar(), app.abrir_temas()), .6),
          ("mapa", lambda: (cerrar(), app.abrir_mapa()), 4), ("buscador", buscar, 3),
          ("sector", lambda: (app.ir_a(app.hallados[0]) if app.hallados else None, app.poner_capa("Satélite")), 4)]
 
