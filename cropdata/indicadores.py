@@ -1,14 +1,12 @@
-"""Indicadores agroclimáticos para frambuesa. Python puro: no agrega peso al APK.
+"""Indicadores agroclimáticos para frutales. Python puro: no agrega peso al APK.
 
 Todos los umbrales están en PARAMETROS y son supuestos editables, no valores
-calibrados para Malalhue.
+calibrados localmente.
 """
-from datetime import date, timedelta
+from datetime import date
 from math import exp, log, pi, sin, cos, tan, acos, sqrt
 
 PARAMETROS = {
-    "base_gdd": 5.0,        # °C; literatura en Rubus: 1,7 a 6 °C
-    "techo_gdd": 25.0,      # °C; sobre esto no se suma más desarrollo
     "frio_max": 7.2,        # °C; hora frío: 0 < T <= 7,2
     "helada": 0.0,          # °C mínima diaria
     "calor": 30.0,          # °C máxima diaria
@@ -77,11 +75,17 @@ def resumir_dia(f, h, lat, alt, p=PARAMETROS):
         "vpd": sum(luz) / len(luz) if luz else 0.0, "vx": max(dv),
         "pp": sum(h["pp"]), "rs": rs,
         "et0": et0(tx, tn, ea, rs, sum(h["u"]) / n, lat, alt, f.timetuple().tm_yday),
-        "gdd": sum(max(0.0, min(x, p["techo_gdd"]) - p["base_gdd"]) for x in t) / n,
+        "h": [round(x * 10) for x in t],  # décimas de °C, para sumar grados día con cualquier base
         "hf": sum(0 < x <= p["frio_max"] for x in t),
         "hb": sum(a >= p["botrytis_hr"] and b1 <= x <= b2 for a, x in zip(hr, t)),
         "hv": sum(x > p["vpd_alto"] for x in dv),
     }
+
+
+def gdd_dia(h, tb, tu=None):
+    """Grados día desde temperaturas horarias (décimas), con corte horizontal en tu."""
+    b, u = tb * 10, 1e9 if tu is None else tu * 10
+    return sum(min(x, u) - b for x in h if x > b) / (10 * len(h))
 
 
 def temporada_de(f):
@@ -108,44 +112,26 @@ def indicadores(dias, p=PARAMETROS):
         if k:
             e[k].append(d)
     r, b, c = e["receso"], e["brotacion_flor"], e["cosecha"]
-    s = lambda l, k: sum(x[k] for x in l)
+    s = lambda l, k: sum(x[k] for x in l) if l else None
+    n = lambda l, f: sum(map(f, l)) if l else None
     m = lambda l, k: s(l, k) / len(l) if l else None
     return {
         "horas_frio": s(r, "hf"),
-        "heladas_primavera": sum(x["tn"] <= p["helada"] for x in b),
-        "gdd_ago_mar": sum(x["gdd"] for x in dias if x["f"][5:7] in ("08", "09", "10", "11", "12", "01", "02", "03")),
+        "heladas_primavera": n(b, lambda x: x["tn"] <= p["helada"]),
         "t_primavera": m(b, "tm"),
         "tmax_cosecha": m(c, "tx"),
-        "dias_calor": sum(x["tx"] > p["calor"] for x in c),
+        "dias_calor": n(c, lambda x: x["tx"] > p["calor"]),
         "vpd_cosecha": m(c, "vpd"),
         "horas_vpd": s(c, "hv"),
         "hr_cosecha": m(c, "hr"),
         "lluvia_anual": s(dias, "pp"),
         "lluvia_primavera": s(b, "pp"),
         "lluvia_cosecha": s(c, "pp"),
-        "dias_lluvia_cosecha": sum(x["pp"] >= p["dia_lluvia"] for x in c),
+        "dias_lluvia_cosecha": n(c, lambda x: x["pp"] >= p["dia_lluvia"]),
         "horas_botrytis": s(c, "hb"),
-        "balance_cosecha": s(c, "pp") - s(c, "et0"),
+        "balance_cosecha": s(c, "pp") - s(c, "et0") if c else None,
         "radiacion_cosecha": m(c, "rs"),
     }
-
-
-def gdd_acumulado(dias, mes=8):
-    """Lista (fecha, GDD acumulado) desde el 1 del mes indicado."""
-    ac, out = 0.0, []
-    for d in dias:
-        if out or d["f"][5:] == f"{mes:02d}-01":
-            ac += d["gdd"]
-            out.append((d["f"], ac))
-    return out
-
-
-def fecha_gdd(dias, meta):
-    """Primera fecha en que se alcanza la suma térmica, o None."""
-    for f, a in gdd_acumulado(dias):
-        if a >= meta:
-            return date.fromisoformat(f)
-    return None
 
 
 def dia_temporada(f):

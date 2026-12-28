@@ -1,7 +1,14 @@
+import json
 import unittest
 from datetime import date
-from cropdata import indicadores as I
-from cropdata.modelo import Modelo, fmt, pearson
+from pathlib import Path
+from unittest import mock
+import cropdata
+from cropdata import fuentes, indicadores as I
+from cropdata.cultivos import CULTIVOS, cultivo
+from cropdata.modelo import PROM, Modelo, fmt, pearson
+
+DATA = Path(cropdata.__file__).parent / "data"
 
 
 class Indicadores(unittest.TestCase):
@@ -26,17 +33,61 @@ class Indicadores(unittest.TestCase):
     def test_resumen_dia(self):
         h = {"t": [5.0] * 12 + [15.0] * 12, "td": [5.0] * 24, "pp": [.5] * 24, "rs": [0] * 12 + [300] * 12, "u": [2] * 24}
         d = I.resumir_dia(date(2025, 6, 1), h, -39.5, 146)
-        self.assertEqual((d["hf"], d["pp"], d["gdd"]), (12, 12, 5))
+        self.assertEqual((d["hf"], d["pp"]), (12, 12))
+        self.assertEqual(I.gdd_dia(d["h"], 5), 5)          # 12 h a 10 grados sobre la base
+        self.assertEqual(I.gdd_dia(d["h"], 5, 10), 2.5)    # tope en 10 °C
 
 
 class DatosDemo(unittest.TestCase):
-    def test_modelo(self):
-        m = Modelo()
+    @classmethod
+    def setUpClass(cls):
+        cls.datos = json.loads((DATA / "malalhue.json").read_text(encoding="utf-8"))
+        c = cultivo("frambuesa")
+        cls.m = Modelo(cls.datos["dias"], c["tb"], c["tu"], c["ref"])
+
+    def test_series(self):
+        m = self.m
         self.assertEqual(m.completas, [2021, 2022, 2023, 2024, 2025])
+        self.assertTrue(m.en_curso(2026))
         for a in m.completas:
-            self.assertIn(len(m.dias[a]), (365, 366))
-            self.assertAlmostEqual(sum(m.mensual(a, "pp")), m.ind[a]["lluvia_anual"], 3)
-        self.assertLess(m.adelanto(2025), m.adelanto(2023))
+            self.assertAlmostEqual(sum(m.mensual(a, "pp")), sum(d["pp"] for d in m.dias[a]), 3)
+        self.assertAlmostEqual(m.indicadores(PROM)["lluvia_cosecha"],
+                               sum(m.indicadores(a)["lluvia_cosecha"] for a in m.completas) / 5)
+
+    def test_adelanto(self):
+        m = self.m
+        self.assertEqual(m.adelanto(2025, 2025), (0, True))
+        self.assertLess(m.adelanto(2025)[0], m.adelanto(2023)[0])
+        self.assertGreater(m.adelanto(2023, 2025)[0], 0)
+
+    def test_en_curso_compara_mismo_periodo(self):
+        n = len(self.m.dias[2026])
+        v = {k: r for k, _, r, _ in self.m.comparar(2026, 2025)}
+        dic = sum(d["pp"] for d in self.m.dias[2025][:n] if d["f"][5:7] == "12")
+        self.assertAlmostEqual(v["lluvia_cosecha"], dic)
+
+    def test_todos_los_cultivos(self):
+        c = cultivo("frambuesa")
+        m = Modelo(self.datos["dias"], c["tb"], c["tu"], c["ref"])
+        for k in CULTIVOS:
+            c = cultivo(k)
+            m.fijar_cultivo(c["tb"], c["tu"], c["ref"])
+            self.assertGreater(m.meta(), 0)
+            self.assertIsNotNone(m.proyectar([]))
+            for a in m.anios:
+                for b in (PROM, *m.anios):
+                    m.adelanto(a, b), m.comparar(a, b)
+
+    def test_pronostico(self):
+        d = json.loads((DATA / "pronostico.json").read_text())
+        p = fuentes.leer_pronostico(d, -39.5)
+        self.assertEqual(set(p), {"ecmwf_ifs025", "gfs_seamless"})
+        self.assertTrue(all(len(x["h"]) == 24 for v in p.values() for x in v))
+
+    def test_error_de_cupo(self):
+        r = mock.Mock(status_code=429, json=lambda: {"error": True, "reason": "Daily API request limit exceeded."})
+        with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):
+            fuentes.clima(-39, -72)
 
     def test_utiles(self):
         self.assertEqual(fmt(-1234.5, 1), "−1.234,5")

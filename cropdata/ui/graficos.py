@@ -104,7 +104,7 @@ class Lineas(Lienzo):
 
 
 class BarrasMes(Lienzo):
-    """Barras mensuales de la temporada con la normal como marca horizontal."""
+    """Barras mensuales de la temporada con la comparación como marca horizontal."""
 
     def __init__(self, valores, normal, etiqueta, **k):
         self.d = valores, normal, etiqueta
@@ -112,7 +112,7 @@ class BarrasMes(Lienzo):
 
     def pintar(self):
         v, n, etiqueta = self.d
-        hi = -int(-max([x or 0 for x in v] + n) // 100) * 100
+        hi = max(100, -int(-max([x or 0 for x in v + n]) // 100) * 100)
         L, R, B, T = self.x + dp(38), self.right - dp(6), self.y + dp(24), self.top - dp(24)
         self.texto(etiqueta, self.x, self.top - dp(8))
         for i in range(hi // 100 + 1):
@@ -126,14 +126,15 @@ class BarrasMes(Lienzo):
                 Color(*FRAMBUESA)
                 h, r = v[i] / hi * (T - B), min(dp(4), v[i] / hi * (T - B))
                 RoundedRectangle(pos=(L + i * w + dp(4), B), size=(w - dp(8), h), radius=[r, r, 0, 0])
-            Color(*NORMAL)
-            y = B + n[i] / hi * (T - B)
-            Line(points=[L + i * w + dp(1), y, L + (i + 1) * w - dp(1), y], width=dp(1.2))
+            if n[i] is not None:
+                Color(*NORMAL)
+                y = B + n[i] / hi * (T - B)
+                Line(points=[L + i * w + dp(1), y, L + (i + 1) * w - dp(1), y], width=dp(1.2))
             self.texto(MESES[i], L + (i + .5) * w, self.y + dp(9), ax=.5, tam=10)
 
 
 class Desvio(Lienzo):
-    """Desviación respecto de la normal en desviaciones estándar, acotada a ±3."""
+    """Desviación respecto de la comparación en desviaciones estándar, acotada a ±3."""
 
     def __init__(self, z, **k):
         self.z = z
@@ -162,14 +163,18 @@ class BarrasTemporada(Lienzo):
     def pintar(self):
         from ..modelo import fmt
         filas, sel, unidad = self.d
-        tope = max(abs(v) for _, v, _ in filas) or 1
-        neg = any(v < 0 for _, v, _ in filas)
+        nums = [v for _, v, _ in filas if v is not None]
+        tope = max(map(abs, nums), default=1) or 1
+        neg = any(v < 0 for v in nums)
         L, R = self.x + dp(66) + (dp(44) if neg else 0), self.right - dp(74)
         c = (L + R) / 2 if neg else L
         esc = (R - c) / tope
         for i, (nom, v, s) in enumerate(filas):
             y = self.top - dp(16) - i * dp(26)
             self.texto(nom, self.x, y, color=TINTA if s == sel else SUAVE, tam=12, bold=s == sel)
+            if v is None:
+                self.texto("sin dato", c + dp(6), y, tam=12)
+                continue
             w = v * esc
             Color(*(FRAMBUESA if s == sel else GRIS))
             r = min(dp(4), abs(w))
@@ -179,3 +184,38 @@ class BarrasTemporada(Lienzo):
                        color=TINTA, tam=12, ax=0 if w >= 0 else 1)
         Color(*NORMAL)
         Line(points=[c, self.y, c, self.top], width=1)
+
+
+class Pronostico(Lienzo):
+    """Una fila por día: rango de temperatura y lluvia."""
+
+    FILA = 27
+
+    def __init__(self, filas, **k):
+        self.d = filas  # (rótulo, tmin, tmax, lluvia)
+        super().__init__(height=dp(self.FILA) * len(filas) + dp(22), **k)
+
+    def pintar(self):
+        from ..modelo import fmt
+        filas = self.d
+        lo, hi = min(f[1] for f in filas), max(f[2] for f in filas)
+        L, R = self.x + dp(88), self.right - dp(92)
+        fx = lambda t: L + (t - lo) / max(hi - lo, 1) * (R - L)
+        self.texto("mín a máx, °C", L - dp(22), self.top - dp(8))
+        self.texto("lluvia, mm", self.right, self.top - dp(8), ax=1)
+        for i, (rot, a, b, pp) in enumerate(filas):
+            y = self.top - dp(22) - dp(self.FILA) * (i + .5)
+            Color(*REJA)
+            Line(points=[self.x, y - dp(self.FILA / 2), self.right, y - dp(self.FILA / 2)], width=1)
+            self.texto(rot, self.x, y, color=TINTA, tam=12)
+            Color(*FRAMBUESA)
+            RoundedRectangle(pos=(fx(a), y - dp(4)), size=(max(fx(b) - fx(a), dp(8)), dp(8)), radius=[dp(4)])
+            self.texto(fmt(a), fx(a) - dp(5), y, ax=1, tam=11)
+            self.texto(fmt(b), fx(b) + dp(5), y, color=TINTA, tam=12)
+            if pp >= .1:
+                self.texto(fmt(pp, 1), self.right, y, color=TINTA, tam=12, ax=1, bold=True)
+                Color(*BAJO)
+                w = min(pp / 20, 1) * dp(24)
+                RoundedRectangle(pos=(self.right - dp(34) - w, y - dp(4)), size=(max(w, dp(2)), dp(8)), radius=[dp(2)])
+            else:
+                self.texto("0", self.right, y, tam=12, ax=1)

@@ -1,20 +1,23 @@
-"""Datos y comparaciones que consumen las pantallas (sin dependencias de Kivy)."""
-import json
-from datetime import date
+"""Datos y comparaciones que consumen las pantallas (sin dependencias de Kivy).
+
+Una "serie" es una temporada (año entero) o PROM, el promedio de las últimas cinco completas.
+"""
+from datetime import date, timedelta
 from math import sqrt
-from pathlib import Path
+
 from . import indicadores as I
 
-DATA = Path(__file__).parent / "data"
+PROM = "prom"
+AGOSTO = 92  # 1 de agosto contado desde el 1 de mayo: inicio de la suma térmica
 # clave: (nombre, unidad, decimales)
 INFO = {
-    "gdd_ago_mar": ("Suma térmica ago–mar", "GD", 0),
+    "gdd": ("Suma térmica desde agosto", "GD", 0),
     "horas_frio": ("Horas frío may–ago", "h", 0),
     "heladas_primavera": ("Heladas sep–nov", "d", 0),
+    "lluvia_primavera": ("Lluvia sep–nov", "mm", 0),
     "tmax_cosecha": ("T° máxima media dic–mar", "°C", 1),
     "dias_calor": ("Días sobre 30 °C dic–mar", "d", 0),
     "horas_vpd": ("Horas con DPV > 1,5 kPa", "h", 0),
-    "lluvia_primavera": ("Lluvia sep–nov", "mm", 0),
     "lluvia_cosecha": ("Lluvia dic–mar", "mm", 0),
     "horas_botrytis": ("Horas favorables a botrytis", "h", 0),
     "balance_cosecha": ("Balance lluvia − ET0 dic–mar", "mm", 0),
@@ -52,75 +55,138 @@ def r_critico(n):
     return R_CRITICO[max(k)] if k else 1.0
 
 
+def primera(ac, meta):
+    return next((i for i, v in ac if v >= meta), None)
+
+
 class Modelo:
-    def __init__(self):
-        c = json.loads((DATA / "clima.json").read_text())
-        self.normal, self.normal_dia = c["normal"], c["normal_diaria"]
-        self.dias = {int(k): v for k, v in c["temporadas"].items()}
+    def __init__(self, dias, tb, tu, ref):
+        self.dias = {}
+        for d in dias:
+            self.dias.setdefault(I.temporada_de(date.fromisoformat(d["f"])), []).append(d)
         self.anios = sorted(self.dias)
-        self.completas = [a for a in self.anios if len(self.dias[a]) >= 365]
-        self.ndvi = json.loads((DATA / "ndvi.json").read_text())["puntos"]
-        self.ind = {a: I.indicadores(self.dias[a]) for a in self.completas}
-        # La meta térmica es lo que la normal acumula al 15-dic (inicio nominal de cosecha)
-        ac = 0
-        for d in self.normal_dia[92:]:
-            ac += d["gdd"]
-            if d["f"] == "12-15":
-                break
-        self.meta = ac
+        self.completas = [a for a in self.anios if len(self.dias[a]) >= 365][-5:]
         self.actual = self.anios[-1]
+        self._ind = {}
+        self.fijar_cultivo(tb, tu, ref)
 
-    def adelanto(self, a):
-        """Días respecto del 15-dic en alcanzar la meta térmica (negativo = antes)."""
-        f = I.fecha_gdd(self.dias[a], self.meta)
-        return (f - date(a, 12, 15)).days if f else None
+    def fijar_cultivo(self, tb, tu, ref):
+        self.tb, self.tu = tb, tu
+        self.ref = I.dia_temporada(date(2001 + (ref[0] < I.MES_INICIO), *ref))  # posición de la fecha de referencia
+        self.ac = {}
+        for a in self.anios:
+            t, out = 0.0, []
+            for i, d in enumerate(self.dias[a][AGOSTO:], AGOSTO):
+                t += I.gdd_dia(d["h"], tb, tu)
+                out.append((i, t))
+            self.ac[a] = out
+        cs = [self.ac[a] for a in self.completas]
+        self.ac[PROM] = [(z[0][0], sum(v for _, v in z) / len(z)) for z in zip(*cs)]
 
-    def z(self, a, k):
-        n = self.normal[k]
-        return (self.ind[a][k] - n["media"]) / n["de"] if n["de"] else 0
+    @staticmethod
+    def nombre(s):
+        return "promedio 5 temporadas" if s == PROM else I.nombre(s)
 
-    def mensual(self, a, var):
-        """12 valores mayo-abril; suma para lluvia, media para el resto. a=None: normal."""
-        dias = self.normal_dia if a is None else self.dias[a]
+    def en_curso(self, a):
+        return a not in self.completas
+
+    # --- precocidad térmica ----------------------------------------------
+    def meta(self, contra=PROM):
+        """GD que la serie de comparación lleva en la fecha de referencia."""
+        return next((v for i, v in self.ac[contra] if i == self.ref), None)
+
+    def adelanto(self, a, contra=PROM):
+        """(días, alcanzó): negativo = a va antes que contra. Si aún no llega a la meta, compara al último día."""
+        m, x, y = self.meta(contra), self.ac[a], self.ac[contra]
+        if not x or not y:
+            return None, False
+        i = primera(x, m) if m is not None else None
+        if i is not None:
+            return i - self.ref, True
+        fin, v = min(x[-1], y[-1])
+        if x[-1][0] <= y[-1][0]:
+            j = primera(y, v)
+            return (None if j is None else fin - j), False
+        j = primera(x, v)
+        return (None if j is None else j - fin), False
+
+    # --- indicadores ------------------------------------------------------
+    def indicadores(self, s, n=None):
+        """Indicadores de la serie usando solo sus primeros n días."""
+        k = s, n
+        if s == PROM:
+            l = [self.indicadores(a, n) for a in self.completas]
+            return {q: None if any(x[q] is None for x in l) else sum(x[q] for x in l) / len(l) for q in INFO}
+        if k not in self._ind:
+            self._ind[k] = I.indicadores(self.dias[s][:n])
+        g = [v for i, v in self.ac[s] if n is None or i < n]
+        return {**self._ind[k], "gdd": g[-1] if g else None}
+
+    def comparar(self, a, contra):
+        """[(clave, valor, referencia, desvío en DE)] al mismo largo de temporada."""
+        n = min(len(self.dias[a]), 365 if contra == PROM else len(self.dias[contra]))
+        n = None if n >= 365 else n
+        x, y = self.indicadores(a, n), self.indicadores(contra, n)
+        todas = [self.indicadores(c, n) for c in self.completas]
+        out = []
+        for k in INFO:
+            if x[k] is None or y[k] is None:
+                continue
+            v = [t[k] for t in todas]
+            m = sum(v) / len(v)
+            de = sqrt(sum((q - m) ** 2 for q in v) / (len(v) - 1))
+            out.append((k, x[k], y[k], (x[k] - y[k]) / de if de else 0))
+        return out
+
+    def lectura(self, a, contra):
+        c = sorted(self.comparar(a, contra), key=lambda t: -abs(t[3]))[:2]
+        p = [f"{INFO[k][0]} {fmt(v, INFO[k][2])} {INFO[k][1]} (contra {fmt(r, INFO[k][2])})" for k, v, r, _ in c]
+        return "Lo más distinto: " + "; ".join(p) + "."
+
+    def mensual(self, s, var):
+        """12 valores mayo-abril; suma para lluvia y media para el resto. None si el mes está incompleto."""
+        if s == PROM:
+            l = [self.mensual(a, var) for a in self.completas]
+            return [None if None in z else sum(z) / len(z) for z in zip(*l)]
         out = []
         for i in range(12):
             m = f"{(i + 4) % 12 + 1:02d}"
-            v = [d[var] for d in dias if d["f"][-5:-3] == m]
-            completo = len(v) >= 28
-            out.append((sum(v) if var in ("pp", "et0") else sum(v) / len(v)) if completo else None)
+            v = [d[var] for d in self.dias[s] if d["f"][5:7] == m and var in d]
+            out.append((sum(v) if var == "pp" else sum(v) / len(v)) if len(v) >= 28 else None)
         return out
 
-    def acumulado(self, a):
-        dias = self.normal_dia if a is None else self.dias[a]
-        ac, out = 0, []
-        for i, d in enumerate(dias):
-            if i >= 92:
-                ac += d["gdd"]
-                out.append((i, ac))
-        return out
+    # --- pronóstico -------------------------------------------------------
+    def proyectar(self, pron):
+        """Fecha en que la temporada en curso llega a la meta: observado + pronóstico + ritmo promedio.
 
-    def serie_ndvi(self, a):
-        out = []
-        for f, m, lo, hi in self.ndvi:
-            d = date.fromisoformat(f)
-            if I.temporada_de(d) == a:
-                out.append((I.dia_temporada(d), m))
-        return out
+        Devuelve (fecha, origen) con origen 'observado', 'pronóstico' o 'promedio'; None si no llega.
+        """
+        meta, ac = self.meta(), self.ac[self.actual]
+        i = primera(ac, meta)
+        ini = date(self.actual, I.MES_INICIO, 1)
+        if i is not None:
+            return ini + timedelta(i), "observado"
+        pos, t = ac[-1] if ac else (AGOSTO - 1, 0.0)
+        for d in pron:
+            q = I.dia_temporada(date.fromisoformat(d["f"]))
+            if q == pos + 1 and I.temporada_de(date.fromisoformat(d["f"])) == self.actual:
+                pos, t = q, t + I.gdd_dia(d["h"], self.tb, self.tu)
+                if t >= meta:
+                    return ini + timedelta(pos), "pronóstico"
+        prom = dict(self.ac[PROM])
+        while pos + 1 in prom:
+            pos += 1
+            t += prom[pos] - prom.get(pos - 1, 0)
+            if t >= meta:
+                return ini + timedelta(pos), "promedio"
+        return None
 
-    def lectura(self, a):
-        """Frase automática con las dos desviaciones mayores de la temporada."""
-        ks = sorted(INFO, key=lambda k: -abs(self.z(a, k)))[:2]
-        p = []
-        for k in ks:
-            n, u, d = INFO[k]
-            p.append(f"{n.lower()} {fmt(self.ind[a][k], d)} {u} (normal {fmt(self.normal[k]['media'], d)})")
-        return "Lo más distinto de lo normal: " + "; ".join(p) + "."
-
+    # --- contraste con cosecha -------------------------------------------
     def contraste(self, registros, respuesta):
-        """Correlación de cada indicador con 'kg' o 'inicio'; lista (r, clave), mayor |r| primero."""
-        reg = [r for r in registros if r["temporada"] in self.ind]
+        """[(r, clave)] de cada indicador con 'kg' o 'inicio', mayor |r| primero, y número de pares."""
+        reg = [r for r in registros if r["temporada"] in self.completas]
         y = [r["kg"] if respuesta == "kg" else I.dia_temporada(date.fromisoformat(r["inicio"])) for r in reg]
-        out = [("adelanto", [self.adelanto(r["temporada"]) for r in reg])]
-        out += [(k, [self.ind[r["temporada"]][k] for r in reg]) for k in INFO]
-        res = [(pearson(x, y), k) for k, x in out]
+        ind = [self.indicadores(r["temporada"]) for r in reg]
+        cols = [("adelanto", [self.adelanto(r["temporada"])[0] for r in reg])] + [(k, [i[k] for i in ind]) for k in INFO]
+        res = [(pearson(x, y), k) for k, x in cols if None not in x]
         return sorted([t for t in res if t[0] is not None], key=lambda t: -abs(t[0])), len(reg)

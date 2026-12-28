@@ -1,30 +1,34 @@
 # CropData
 
-App KivyMD que compara el clima de cinco temporadas (mayo–abril) en Malalhue, Los Ríos,
-con el rendimiento y la precocidad de la frambuesa. Estado: **prototipo**, sin APK.
+App KivyMD que compara temporadas de clima (mayo–abril) para frutales en cualquier punto del hemisferio sur,
+contra el promedio de las últimas cinco o entre sí. Estado: **prototipo**, sin APK.
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-- `cropdata/indicadores.py`: cálculos agroclimáticos (DPV, ET0 FAO-56, grados día, horas frío). Umbrales en `PARAMETROS`.
-- `cropdata/modelo.py`: comparación con la normal 1991–2020 y contraste con cosechas.
-- `cropdata/ui/`: pantallas y gráficos.
-- `cropdata/data/`: datos reales precalculados (ERA5-Land, ERA5, Sentinel-2).
+- `cropdata/cultivos.py`: 12 frutales con temperatura base, tope y cita bibliográfica.
+- `cropdata/fuentes.py`: Open-Meteo: buscador, clima ERA5 y pronóstico por modelo (ECMWF, ICON, GFS y otros).
+- `cropdata/indicadores.py`: DPV, ET0 FAO-56, grados día, horas frío. Umbrales en `PARAMETROS`.
+- `cropdata/modelo.py`: comparación entre temporadas, adelanto térmico, proyección y contraste con cosechas.
+- `cropdata/ui/`: pantallas, mapa y gráficos.
+- `cropdata/data/`: datos reales de Malalhue incluidos para abrir sin conexión.
 - `tools/`: descarga de datos y capturas. Requiere `numpy omfiles s3fs rasterio matplotlib`.
 - Pruebas: `python -m unittest tests.test_indicadores`
 
-Regenerar datos:
+Regenerar los datos incluidos:
 
 ```bash
-python tools/descargar_clima_aws.py -39.533 -72.517 1991 clima.npz
+python tools/generar_demo.py clima
+python tools/generar_demo.py pronostico
 python tools/descargar_ndvi_aws.py -39.533 -72.517 6000 2021-05 2026-12 ndvi.npz
-python tools/generar_demo.py clima.npz -39.533 -72.517 146 337 ndvi.npz
+python tools/generar_demo.py ndvi ndvi.npz
 ```
 
-Limitaciones: los datos de clima son de reanálisis, no de estación. La temperatura se corrige de 337 m
-(celda) a 146 m (Malalhue) con 6,5 °C/km. Las cosechas incluidas son ejemplos inventados.
+Limitaciones: el clima es de reanálisis, no de estación. El NDVI solo existe para Malalhue. Las cosechas
+incluidas son ejemplos inventados. Open-Meteo es gratis solo para uso no comercial. La descarga conjunta de los
+siete modelos de pronóstico no se ha verificado en vivo.
 
-Datos: Copernicus Climate Change Service (ERA5/ERA5-Land) vía Open-Meteo (CC BY 4.0);
-Copernicus Sentinel-2 vía Element 84 / AWS.
+Datos: Copernicus Climate Change Service (ERA5/ERA5-Land) y modelos nacionales vía Open-Meteo (CC BY 4.0);
+Copernicus Sentinel-2 vía Element 84 / AWS; mapas © Esri y colaboradores.
