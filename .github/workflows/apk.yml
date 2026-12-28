@@ -2,7 +2,7 @@ name: APK de prueba
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["cropdata/**", "main.py", "buildozer.spec", "recursos/**", ".github/workflows/apk.yml"]
+    paths: ["cropdata/**", "main.py", "buildozer.spec", "recursos/**", "tools/probar_apk.sh", ".github/workflows/apk.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,6 +71,7 @@ jobs:
         with:
           name: cropdata-apk
           path: apk
+      - run: pip install pillow
       - name: Permitir KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
