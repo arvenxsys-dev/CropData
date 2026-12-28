@@ -27,9 +27,25 @@ tocar 500 935 30; foto analisis  # "Analizar este lugar": baja clima y pronósti
 tocar 500 940 5; foto pronostico2
 adb shell input swipe 500 1700 500 500 400; sleep 3; foto modelos
 grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-9.]+" | tail -1); echo "PUNTO CONSULTADO $grep_punto"
+
+# Golpeteo: cambia de pestaña muchas veces, a ritmo de dedo rápido, y mira si el proceso cambia o muere
+estres() {
+  local antes despues; antes=$(adb shell pidof "$PKG" | tr -d '\r')
+  adb shell "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do for x in 30 50 70 90 10 70 30 90 50 10; do input tap \$(( $W * x / 100 )) $((H * 94 / 100)); done; done" 2>/dev/null
+  sleep 6; despues=$(adb shell pidof "$PKG" | tr -d '\r')
+  adb shell dumpsys meminfo "$PKG" | grep -E "TOTAL PSS|TOTAL:" | head -1 | sed "s/^/MEMORIA $1 /"
+  if [ -n "$antes" ] && [ "$antes" = "$despues" ]; then echo "ESTRES $1: resiste"; else echo "ESTRES $1: SE CERRÓ (pid $antes -> $despues)"; ESTRES_MAL=1; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30; fi
+}
+ESTRES_MAL=0
+estres "lugar nuevo"; estres "segunda vuelta"
+adb shell am force-stop "$PKG"; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30
+estres "recien abierta"; foto final
+echo "=== cierre del sistema"; adb logcat -d -b crash | tail -120
+adb shell dumpsys activity exit-info "$PKG" 2>/dev/null | grep -E "reason=|description=|pss=|timestamp=" | head -12
+
 VIVO=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d > prueba/logcat.txt
 echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:" prueba/logcat.txt | grep -v extracting | tail -150
 [ -n "$VIVO" ] && echo "RESULTADO: la app sigue abierta (pid $VIVO)" || { echo "RESULTADO: la app se cerró"; exit 1; }
 grep -E " python +:.*Traceback" prueba/logcat.txt | grep -v mtdev && echo "AVISO: hubo trazas de error"
-exit 0
+exit $ESTRES_MAL

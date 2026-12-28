@@ -1,0 +1,97 @@
+"""Recorre pantallas dibujando cada cuadro. Uso: xvfb-run python tools/probar_estres.py estados|toques [semilla]"""
+import faulthandler, os, random, sys, tempfile, time, traceback
+from pathlib import Path
+faulthandler.enable()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.update(KIVY_NO_ARGS="1", XDG_CONFIG_HOME=tempfile.mkdtemp(), KIVY_METRICS_DENSITY="1")
+from kivy.config import Config
+Config.set("graphics", "width", "400"); Config.set("graphics", "height", "860"); Config.set("graphics", "maxfps", "0")
+from kivy.base import EventLoop
+from kivy.clock import Clock
+from kivy.core.window import Window
+from cropdata import fuentes
+from cropdata.cultivos import CULTIVOS
+from cropdata.modelo import PROM
+from cropdata.ui import graficos as G
+from cropdata.ui.app import VARIABLES, CropDataApp
+
+from kivy.input.motionevent import MotionEvent
+
+
+class Toque(MotionEvent):
+    def __init__(self, x, y):
+        super().__init__("prueba", 99, {"x": x / Window.width, "y": y / Window.height}, is_touch=True, type_id="touch")
+
+    def depack(self, a):
+        self.sx, self.sy, self.profile = a["x"], a["y"], ["pos"]
+        super().depack(a)
+
+    def tocar(self):
+        EventLoop.post_dispatch_input("begin", self); EventLoop.post_dispatch_input("end", self)
+
+
+app, fallas, modo = CropDataApp(), {}, sys.argv[1]
+random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+
+
+FIN = time.time() + float(os.environ.get("SEGUNDOS", 50))
+
+
+def cuadros(n=2):
+    for _ in range(n):
+        EventLoop.idle()
+
+
+def probar(nombre, f):
+    try:
+        f(); cuadros()
+    except Exception:
+        t = traceback.format_exc().strip().splitlines()
+        fallas.setdefault((t[-1], t[-3].strip()), []).append(nombre)
+
+
+def lugar_real():
+    """Otro lugar: mismos datos, sin ser la muestra."""
+    return {**app.demo, "nombre": "Punto elegido", "lat": -39.6, "lon": -72.3}
+
+
+def estados():
+    n = 0
+    casos = [(v, var) for v in app.vistas for var in (VARIABLES.values() if v == "Clima" else ("gdd",))]
+    while time.time() < FIN:
+        app.lugar = random.choice((app.demo, lugar_real()))
+        app.clave = random.choice(list(CULTIVOS))
+        app.sel = random.choice(app.m.anios)
+        app.contra = random.choice([PROM] + [a for a in app.m.anios if a != app.sel])
+        app.resp = random.choice(("inicio", "kg"))
+        c = app.cultivo(); app.m.fijar_cultivo(c["tb"], c["tu"], c["ref"])
+        for v, app.var in random.sample(casos, 4):
+            n += 1
+            probar((app.lugar["nombre"], app.clave, app.sel, app.contra, v, app.var), lambda: app.ir(v))
+    return n
+
+
+def toques():
+    """Toca pestañas, temporadas y botones al azar, a veces varios en el mismo cuadro."""
+    i = 0
+    while time.time() < FIN:
+        i += 1
+        def f():
+            for _ in range(random.choice((1, 1, 2, 3))):
+                b = random.choice(app.barra.children) if random.random() < .8 else random.choice(app.cab.children[1].children)
+                Toque(*b.to_window(*b.center)).tocar()
+        probar(("toque", i), f)
+    return i
+
+
+def correr(*_):
+    n = estados() if modo == "estados" else toques()
+    for (e, d), l in fallas.items():
+        print("FALLA", len(l), "veces:", e, "|", d, "| ej.", l[0], flush=True)
+    print("TOTAL", n, "pasos,", len(fallas), "fallas distintas", flush=True)
+    app.stop()
+
+
+app.bind(on_start=lambda *_: Clock.schedule_once(correr, .5))
+app.run()
+sys.exit(bool(fallas))
