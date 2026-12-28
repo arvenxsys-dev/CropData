@@ -4,6 +4,7 @@ set -u
 APK=$1; PKG=cl.arvenx.cropdata
 mkdir -p prueba
 adb install -r "$APK" || exit 1
+adb shell settings put global hide_error_dialogs 1  # avisos del emulador que tapan la app
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 
@@ -31,7 +32,7 @@ grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-
 # Golpeteo: cambia de pestaña muchas veces, a ritmo de dedo rápido, y mira si el proceso cambia o muere
 estres() {
   local antes despues; antes=$(adb shell pidof "$PKG" | tr -d '\r')
-  adb shell "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do for x in 30 50 70 90 10 70 30 90 50 10; do input tap \$(( $W * x / 100 )) $((H * 94 / 100)); done; done" 2>/dev/null
+  adb shell "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do for x in 30 50 70 90 10 70 30 90 50 10; do input swipe \$(( $W * x / 100 )) $((H * 94 / 100)) \$(( $W * x / 100 + 6 )) $((H * 94 / 100)) 90; done; done" 2>/dev/null
   sleep 6; despues=$(adb shell pidof "$PKG" | tr -d '\r')
   adb shell dumpsys meminfo "$PKG" | grep -E "TOTAL PSS|TOTAL:" | head -1 | sed "s/^/MEMORIA $1 /"
   if [ -n "$antes" ] && [ "$antes" = "$despues" ]; then echo "ESTRES $1: resiste"; else echo "ESTRES $1: SE CERRÓ (pid $antes -> $despues)"; ESTRES_MAL=1; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30; fi
@@ -42,6 +43,16 @@ adb shell am force-stop "$PKG"; adb shell monkey -p "$PKG" -c android.intent.cat
 estres "recien abierta"; foto final
 echo "=== cierre del sistema"; adb logcat -d -b crash | tail -120
 adb shell dumpsys activity exit-info "$PKG" 2>/dev/null | grep -E "reason=|description=|pss=|timestamp=" | head -12
+
+# Si dos pestañas seguidas se ven iguales, los toques no llegaron y la prueba no vale
+python3 - <<'PY' || ESTRES_MAL=1
+from PIL import Image, ImageChops, ImageStat
+v = [Image.open(f"prueba/{n}.jpg").convert("L") for n in ("inicio", "clima", "pronostico", "ndvi", "cosecha", "mapa")]
+d = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0] for a, b in zip(v, v[1:])]
+print("TOQUES", "válidos" if min(d) > 2 else "NO LLEGARON", [round(x, 1) for x in d])
+raise SystemExit(min(d) <= 2)
+PY
+[ -n "$grep_punto" ] || { echo "ANALISIS: no se consultó el lugar elegido"; ESTRES_MAL=1; }
 
 VIVO=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d > prueba/logcat.txt
