@@ -1,4 +1,7 @@
+import faulthandler
 import json
+import sys
+import threading
 import unittest
 from datetime import date
 from pathlib import Path
@@ -101,6 +104,25 @@ class DatosDemo(unittest.TestCase):
     def test_utiles(self):
         self.assertEqual(fmt(-1234.5, 1), "−1.234,5")
         self.assertAlmostEqual(pearson([1, 2, 3], [2, 4, 6]), 1)
+
+
+class Diagnostico(unittest.TestCase):
+    def test_guarda_y_muestra_una_vez(self):
+        import contextlib, io, tempfile
+        from cropdata import diagnostico
+        gancho, hilo = sys.excepthook, threading.excepthook
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                self.assertEqual(diagnostico.iniciar(d), "")
+                try:
+                    1 / 0
+                except ZeroDivisionError:
+                    diagnostico.anotar(sys.exc_info())
+                self.assertIn("ZeroDivisionError", diagnostico.iniciar(d))
+                self.assertEqual(diagnostico.iniciar(d), "")
+            finally:
+                faulthandler.disable()
+                sys.excepthook, threading.excepthook = gancho, hilo
 
 
 if __name__ == "__main__":

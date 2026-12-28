@@ -2,14 +2,16 @@
 title = CropData
 package.name = cropdata
 package.domain = cl.arvenx
-version = 0.1.1
+version.regex = __version__ = "(.*)"
+version.filename = %(source.dir)s/cropdata/__init__.py
 
 source.dir = .
 source.include_exts = py,png,json
 source.exclude_dirs = tests, tools, .github, .git, bin, .buildozer
 
 # KivyMD 2.0 pide materialyoucolor >= 3.0.3; la receta de p4a trae 2.0.10, por eso va fijada.
-requirements = python3,kivy,kivymd==2.0.0,materialyoucolor==3.1.2,materialshapes==1.2,asynckivy==0.6.4,asyncgui==0.6.3,pillow,kivy_garden.mapview==1.0.6,requests,urllib3,idna,certifi,charset_normalizer,filetype
+# Python 3.13: Kivy 2.3.1 se compila con un Cython anterior a 3.14, que es la versión por defecto de p4a.
+requirements = python3==3.13.11,hostpython3==3.13.11,kivy,kivymd==2.0.0,materialyoucolor==3.1.2,materialshapes==1.2,asynckivy==0.6.4,asyncgui==0.6.3,pillow,kivy_garden.mapview==1.0.6,requests,urllib3,idna,certifi,charset_normalizer,filetype
 
 icon.filename = %(source.dir)s/recursos/icono.png
 icon.adaptive_foreground.filename = %(source.dir)s/recursos/icono_frente.png

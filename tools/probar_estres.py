@@ -1,4 +1,4 @@
-"""Recorre pantallas dibujando cada cuadro. Uso: xvfb-run python tools/probar_estres.py estados|toques [semilla]"""
+"""Recorre pantallas dibujando cada cuadro. Uso: xvfb-run python tools/probar_estres.py estados|toques|gestos [semilla]"""
 import faulthandler, os, random, sys, tempfile, time, traceback
 from pathlib import Path
 faulthandler.enable()
@@ -84,8 +84,40 @@ def toques():
     return i
 
 
+def gestos():
+    """Dedos de verdad: presiones con duración, arrastres e inercia, y dos toques superpuestos."""
+    vivos, i = [], 0
+    ev = lambda tipo, t: EventLoop.post_dispatch_input(tipo, t)
+    while time.time() < FIN:
+        i += 1
+
+        def f():
+            if len(vivos) < 2 and random.random() < .6:
+                if random.random() < .6:
+                    b = random.choice(app.barra.children)
+                    x, y = b.to_window(*b.center)
+                    pasos = [(random.uniform(-3, 3), random.uniform(-3, 3)) for _ in range(random.randint(0, 5))]
+                else:
+                    x, y = random.uniform(20, 380), random.uniform(100, 840)
+                    dy = random.uniform(-90, 90)
+                    pasos = [(0, dy)] * random.randint(0, 5)
+                t = Toque(x, y); ev("begin", t); vivos.append((t, pasos))
+            for v in list(vivos):
+                t, pasos = v
+                if pasos:
+                    dx, dy = pasos.pop()
+                    t.move({"x": t.sx + dx / Window.width, "y": t.sy + dy / Window.height}); ev("update", t)
+                else:
+                    vivos.remove(v); ev("end", t)
+        probar(("gesto", i, app.sm.current), f)
+        for w in Window.children[:]:
+            if w is not app.root and random.random() < .1:
+                w.dismiss()
+    return i
+
+
 def correr(*_):
-    n = estados() if modo == "estados" else toques()
+    n = {"estados": estados, "toques": toques, "gestos": gestos}[modo]()
     for (e, d), l in fallas.items():
         print("FALLA", len(l), "veces:", e, "|", d, "| ej.", l[0], flush=True)
     print("TOTAL", n, "pasos,", len(fallas), "fallas distintas", flush=True)

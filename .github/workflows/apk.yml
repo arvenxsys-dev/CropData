@@ -31,8 +31,8 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ hashFiles('buildozer.spec') }}
-          restore-keys: buildozer-
+          key: buildozer-py313-${{ hashFiles('buildozer.spec') }}
+          restore-keys: buildozer-py313-
       - uses: actions/cache@v4
         with:
           path: |

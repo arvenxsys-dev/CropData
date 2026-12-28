@@ -4,7 +4,9 @@ import threading
 from datetime import date
 from pathlib import Path
 
+from kivy.base import ExceptionHandler, ExceptionManager
 from kivy.clock import mainthread
+from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
@@ -24,7 +26,7 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
-from .. import fuentes, indicadores as I
+from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
@@ -120,12 +122,26 @@ class Mapa(MapView):
         return super().on_touch_up(t)
 
 
+class Resguardo(ExceptionHandler):
+    """Un error en una pantalla se anota y la app sigue; si se repite sin parar, la deja cerrar."""
+
+    veces = 0
+
+    def handle_exception(self, inst):
+        self.veces += 1
+        diagnostico.anotar((type(inst), inst, inst.__traceback__))
+        return ExceptionManager.PASS if self.veces <= 20 else ExceptionManager.RAISE
+
+
 class CropDataApp(MDApp):
     title = "CropData"
 
     def build(self):
         self.theme_cls.theme_style = "Light"
         self.dir = Path(self.user_data_dir)
+        self.informe = diagnostico.iniciar(self.dir)
+        ExceptionManager.add_handler(Resguardo())
+        self.cambio, self.pintado = 0, {}  # evita rehacer una pestaña si nada cambió
         self.guardado = self.leer("estado.json", {})
         self.registros = self.leer("cosechas.json", {})
         if not isinstance(self.registros, dict):
@@ -243,7 +259,8 @@ class CropDataApp(MDApp):
     # --- navegación --------------------------------------------------------
     def ir(self, nombre):
         self.sm.current = nombre
-        self.pintar()
+        if self.pintado.get(nombre) != self.cambio:
+            self.pintar_vista()
 
     def elegir(self, attr, valor):
         setattr(self, attr, valor)
@@ -297,6 +314,12 @@ class CropDataApp(MDApp):
                  lambda v: v != "meteoblue" and self.elegir("modelo_pron", v)).open()
 
     def pintar(self):
+        """Algo cambió: rehace la cabecera y la pestaña visible; las demás, al abrirlas."""
+        self.cambio += 1
+        self.pintar_cabecera()
+        self.pintar_vista()
+
+    def pintar_cabecera(self):
         self.cab.clear_widgets()
         self.cab.add_widget(self.fila([
             self.boton(self.lugar["nombre"], True, self.abrir_mapa, True, "map-marker", size_hint_x=1.15),
@@ -306,7 +329,10 @@ class CropDataApp(MDApp):
             self.boton(I.nombre(a)[2:], a == self.sel, lambda a=a: self.elegir_serie(a), True) for a in self.m.anios]))
         self.cab.add_widget(self.boton(f"Comparar con: {self.m.nombre(self.contra)}", False, self.abrir_contra, True,
                                        "compare-horizontal"))
+
+    def pintar_vista(self):
         n = self.sm.current
+        self.pintado[n] = self.cambio
         self.cont[n].clear_widgets()
         for w in self.vistas[n]():
             self.cont[n].add_widget(w)
@@ -458,6 +484,13 @@ class CropDataApp(MDApp):
     def resumen(self):
         m, a, b = self.m, self.sel, self.contra
         c = self.cultivo()
+        if self.informe:
+            yield tarjeta(texto("La app se cerró la última vez", 15, bold=True),
+                          texto("Copia el informe y envíalo a quien mantiene la app para corregirlo. "
+                                "Incluye el modelo del teléfono y el error, no tus cosechas.", 13),
+                          self.fila([self.boton("Copiar informe", True, lambda: Clipboard.copy(self.informe)),
+                                     self.boton("Ocultar", False, lambda: self.elegir("informe", ""))]),
+                          color=G.hx("#ffe9b8"))
         yield tarjeta(texto(f"{c['nombre']}: calor {I.nombre(a)} contra {m.nombre(b)}", 13, G.SUAVE),
                       texto(self.frase(a, b), 26, bold=True), texto(m.lectura(a, b), 14))
         dias = m.proyectar(self.pron.get(self.modelo_pron, []))
