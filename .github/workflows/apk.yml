@@ -38,6 +38,19 @@ jobs:
           sudo apt-get install -y git zip unzip autoconf automake libtool libtool-bin pkg-config cmake ninja-build \
             zlib1g-dev libncurses-dev libffi-dev libssl-dev libltdl-dev gettext autopoint
           pip install buildozer==1.6.0 "cython<3.1" setuptools wheel
+      # Buildozer elige siempre las build-tools más nuevas, aunque sean candidatas que no se
+      # pueden descargar. Se arma un SDK con versiones estables fijas y se le pide no tocarlo.
+      - name: SDK de Android
+        run: |
+          SDK="$HOME/sdk-cropdata"
+          mkdir -p "$SDK"
+          ln -sfn "$ANDROID_HOME/cmdline-tools/latest" "$SDK/tools"
+          M="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$M" --sdk_root="$SDK" --licenses > /dev/null
+          "$M" --sdk_root="$SDK" "platform-tools" "build-tools;35.0.0" "platforms;android-34" > /dev/null
+          ls "$SDK" "$SDK/build-tools"
+          echo "APP_ANDROID_SDK_PATH=$SDK" >> "$GITHUB_ENV"
+          echo "APP_ANDROID_SKIP_UPDATE=True" >> "$GITHUB_ENV"
       - name: Compilar
         run: buildozer android debug
       - uses: actions/upload-artifact@v4
