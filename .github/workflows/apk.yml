@@ -59,6 +59,13 @@ jobs:
           path: bin/*.apk
           if-no-files-found: error
           retention-days: 30
+      # El mismo APK sin comprimir, para instalarlo directo desde el teléfono
+      - uses: actions/upload-artifact@v7
+        with:
+          path: bin/*.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
 
   # Instala el APK en un emulador, lo abre y comprueba que siga vivo.
   emulador:
