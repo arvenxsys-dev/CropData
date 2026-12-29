@@ -24,7 +24,7 @@ from kivy.clock import Clock
 from kivy.core.window import Window
 from cropdata.cultivos import CULTIVOS
 from cropdata.modelo import PROM
-from cropdata.ui.app import VARIABLES, CropDataApp
+from cropdata.ui.app import VARIABLES, Boton, CropDataApp
 
 from kivy.input.motionevent import MotionEvent
 
@@ -76,6 +76,8 @@ def estados():
         app.sel = random.choice(app.m.anios)
         app.contra = random.choice([PROM] + [a for a in app.m.anios if a != app.sel])
         app.resp = random.choice(("inicio", "kg"))
+        app.panel, app.paso = random.random() < .4, random.choice((1, 3))
+        app.modo_tabla, app.modelo_pron = random.choice(list(app.MODOS)), random.choice(list(app.pron["modelos"]))
         c = app.cultivo(); app.m.fijar_cultivo(c["tb"], c["tu"], c["ref"])
         for v, app.var in random.sample(casos, 4):
             n += 1
@@ -90,7 +92,7 @@ def toques():
         i += 1
         def f():
             for _ in range(random.choice((1, 1, 2, 3))):
-                b = random.choice(app.barra.children) if random.random() < .8 else random.choice(app.cab.children[1].children)
+                b = random.choice(app.barra.children) if random.random() < .8 else random.choice([w for w in app.raiz.walk() if isinstance(w, Boton)])
                 Toque(*b.to_window(*b.center)).tocar()
         probar(("toque", i), f)
     return i

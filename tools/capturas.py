@@ -19,7 +19,9 @@ def ver(v, y=1, **at):
             setattr(app, k, x)
         app.sm.current = v
         app.pintar()
-        Clock.schedule_once(lambda *_: setattr(app.sm.get_screen(v).children[0], "scroll_y", y), .3)
+        sv = app.sm.get_screen(v).children[0]
+        if hasattr(sv, "scroll_y"):
+            Clock.schedule_once(lambda *_: setattr(sv, "scroll_y", y), .3)
     return f
 
 
@@ -39,14 +41,15 @@ def desplazar(d, y=None):
     g.zoom(d, y); g.tocar((y - g.rango[0]) * g.ppd(), 0)
 
 
-PASOS = [("resumen", ver("Resumen", contra=2023), .6), ("resumen2", ver("Resumen", .45), .6), ("gdd", ver("Clima", var="gdd"), .6),
+PASOS = [("resumen", ver("Resumen", contra=2023, modo_tabla="basico"), .6), ("resumen2", ver("Resumen", .45), .6), ("gdd", ver("Clima", var="gdd"), .6),
          ("mes", lambda: desplazar(31, 215), .6), ("semana", lambda: desplazar(8, 215), .6), ("umbral", ver("Clima", 0), .6),
          ("lluvia", ver("Clima", var="pp", zoom=(999, None, 320)), .6), ("suelo", ver("Clima", var="hs"), .6),
-         ("pron", ver("Pronóstico"), .8), ("pron1", ver("Pronóstico", paso=1), .8), ("pron2", ver("Pronóstico", 0), .6),
+         ("pron", ver("Pronóstico"), 4), ("panel", ver("Pronóstico", panel=True), 1), ("pron1", ver("Pronóstico", panel=False, paso=1), 1),
+         ("agro", ver("Pronóstico", paso=3, modo_tabla="agro"), 1), ("comparar", ver("Pronóstico", modo_tabla="comparar"), 1),
          ("ndvi", ver("NDVI", 0), .6), ("cosecha", ver("Cosecha"), .6),
          ("cultivos", lambda: app.abrir_cultivos(), .6), ("variedades", lambda: (cerrar(), app.abrir_variedades()), .6),
          ("propia", lambda: (cerrar(), app.abrir_propia()), .6), ("origen", lambda: (cerrar(), app.abrir_origen()), .6),
-         ("modelos", lambda: (cerrar(), app.abrir_modelos()), .6), ("temas", lambda: (cerrar(), app.abrir_temas()), .6),
+         ("semana7", lambda: (cerrar(), app.abrir_semana()), .6), ("guardados", lambda: (cerrar(), app.abrir_guardados()), .6), ("temas", lambda: (cerrar(), app.abrir_temas()), .6),
          ("mapa", lambda: (cerrar(), app.abrir_mapa()), 4), ("buscador", buscar, 3),
          ("sector", lambda: (app.ir_a(app.hallados[0]) if app.hallados else None, app.poner_capa("Satélite")), 4)]
 

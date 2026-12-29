@@ -13,6 +13,7 @@ from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.modalview import ModalView
+from kivy.uix.relativelayout import RelativeLayout
 from kivy.uix.screenmanager import NoTransition
 from kivy.uix.scrollview import ScrollView
 from kivy_garden.mapview import MapMarker, MapSource, MapView
@@ -27,7 +28,7 @@ from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
-from .ventana import GraficoTiempo, TablaHoras, TiraDias
+from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 VARIABLES = {
@@ -67,7 +68,7 @@ def caja(*hijos, orient="vertical", sep=8, **k):
 
 def tarjeta(*hijos, color=G.FONDO):
     # MDCard no sirve: crea el FBO del efecto de onda, que cierra la app en GPU Adreno (KivyMD #1900).
-    return caja(*hijos, padding=dp(16), md_bg_color=color, radius=[dp(16)] * 4)
+    return caja(*hijos, padding=dp(12), md_bg_color=color, radius=[dp(12)] * 4)
 
 
 def cifra(s, color):
@@ -84,14 +85,14 @@ class Pestana(Boton):
     """Una pestaña de la barra inferior: ícono con píldora y nombre."""
 
     def __init__(self, nombre, icono, **k):
-        super().__init__(orientation="vertical", padding=(0, dp(10), 0, dp(10)), spacing=dp(4), **k)
+        super().__init__(orientation="vertical", padding=(0, dp(5), 0, dp(5)), spacing=dp(1), **k)
         self.nombre = nombre
-        self.pildora = MDBoxLayout(size_hint=(None, None), size=(dp(56), dp(32)), radius=[dp(16)] * 4,
-                                   padding=(dp(16), 0), pos_hint={"center_x": .5})
+        self.pildora = MDBoxLayout(size_hint=(None, None), size=(dp(50), dp(27)), radius=[dp(13)] * 4,
+                                   padding=(dp(13), 0), pos_hint={"center_x": .5})
         self.icono = MDIcon(icon=icono, theme_text_color="Custom", text_color=G.SUAVE, pos_hint={"center_y": .5})
         self.pildora.add_widget(self.icono)
-        self.rotulo = MDLabel(text=nombre, halign="center", theme_font_size="Custom", font_size="12sp",
-                              theme_text_color="Custom", text_color=G.SUAVE, size_hint_y=None, height=dp(18))
+        self.rotulo = MDLabel(text=nombre, halign="center", theme_font_size="Custom", font_size="11sp",
+                              theme_text_color="Custom", text_color=G.SUAVE, size_hint_y=None, height=dp(16))
         self.add_widget(self.pildora)
         self.add_widget(self.rotulo)
 
@@ -209,6 +210,7 @@ class CropDataApp(MDApp):
         self.ajustes = {k: v if isinstance(v, dict) else {"tb": v} for k, v in
                         (self.guardado.get("ajustes") or self.guardado.get("bases") or {}).items()}
         self.ver_prom, self.ver_otras = self.guardado.get("ver", [True, False])
+        self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
         self.var, self.resp, self.modelo_pron, self.capa = "gdd", "inicio", "ecmwf_ifs025", "Mapa"
         self.contra, self.aviso, self.estado, self.hallados = PROM, "", "", []
@@ -216,18 +218,23 @@ class CropDataApp(MDApp):
         self.ndvi = json.loads((DATA / "ndvi.json").read_text())
         self.estaciones = json.loads((DATA / "estaciones.json").read_text(encoding="utf-8"))
         self.sm = MDScreenManager(transition=NoTransition())
-        self.vistas = {"Resumen": self.resumen, "Clima": self.clima, "Pronóstico": self.pronostico,
+        self.vistas = {"Resumen": self.resumen, "Clima": self.clima, "Pronóstico": self.pintar_pronostico,
                        "NDVI": self.satelite, "Cosecha": self.cosecha}
         self.cont = {}
         for n in self.vistas:
             sc = MDScreen(name=n)
+            if n == "Pronóstico":  # ocupa la pantalla completa, sin desplazarse hacia abajo
+                self.cont[n] = MDBoxLayout(orientation="vertical")
+                sc.add_widget(self.cont[n])
+                self.sm.add_widget(sc)
+                continue
             sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
-            self.cont[n] = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12),
-                                       padding=(dp(14), dp(14), dp(14), dp(20)))
+            self.cont[n] = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8),
+                                       padding=(dp(8), dp(8), dp(8), dp(14)))
             sv.add_widget(self.cont[n])
             sc.add_widget(sv)
             self.sm.add_widget(sc)
-        self.barra = MDBoxLayout(size_hint_y=None, height=dp(76), md_bg_color=G.TINTE)
+        self.barra = MDBoxLayout(size_hint_y=None, height=dp(56), md_bg_color=G.TINTE)
         for n, ic in (("Resumen", "view-dashboard-outline"), ("Clima", "chart-line"),
                       ("Pronóstico", "weather-partly-rainy"), ("NDVI", "satellite-variant"),
                       ("Cosecha", "fruit-cherries")):
@@ -235,11 +242,19 @@ class CropDataApp(MDApp):
             t.bind(on_release=lambda t: self.ir(t.nombre))
             self.barra.add_widget(t)
         self.raiz = raiz = MDBoxLayout(orientation="vertical", md_bg_color=G.CLARO)
-        self.cab = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8),
-                               padding=(dp(14), dp(14), dp(14), dp(12)), md_bg_color=G.PRIMARIO)
+        self.cab = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(6),
+                               padding=(dp(8), dp(8), dp(8), dp(8)), md_bg_color=G.PRIMARIO)
         for w in (self.cab, self.sm, self.barra):
             raiz.add_widget(w)
         self.crear_mapa()
+        self.crear_pronostico()
+        self.lugares = self.leer("lugares.json", None)
+        if self.lugares is None:  # versiones anteriores no llevaban índice
+            self.lugares = [{k: self.demo[k] for k in ("nombre", "detalle", "lat", "lon")}]
+            for f in self.dir.glob("lugar_*.json"):
+                x = self.leer(f.name, {})
+                if x.get("dias") and self.archivo("lugar", x) != self.archivo("lugar", self.demo):
+                    self.lugares.append({k: x.get(k, "") for k in ("nombre", "detalle", "lat", "lon")})
         guardado = self.leer(str(self.guardado.get("lugar") or "-"), None)
         self.usar_lugar(guardado if guardado and guardado.get("dias") else self.demo)
         Clock.schedule_once(lambda *_: self.actualizar_clima(), 2)
@@ -270,6 +285,17 @@ class CropDataApp(MDApp):
     # --- lugar, cultivo y series -------------------------------------------
     def usar_lugar(self, lugar):
         self.lugar = lugar
+        self.punto = {k: lugar.get(k, "") for k in ("nombre", "detalle", "lat", "lon")}
+        if not any(self.archivo("lugar", x) == self.archivo("lugar", lugar) for x in self.lugares):
+            self.lugares.append(dict(self.punto))
+            self.escribir("lugares.json", self.lugares)
+        self.pendiente, self.estado, self.ver_hora = False, "", None
+        for m, p in ((self.mapa, self.pin), (self.mapa_p, self.pin_p)):
+            p.lat, p.lon = lugar["lat"], lugar["lon"]
+        self.mapa.center_on(lugar["lat"], lugar["lon"])
+        self.centrar_mapa(lugar)
+        self.mapa.trigger_update(True)
+        self.mapa_p.trigger_update(True)
         self.aviso_pron, self.intento_pron = "", None
         self.poner_pron(self.leer(self.archivo("pron", lugar), None) or
                         (json.loads((DATA / "pronostico.json").read_text()) if self.es_demo else None))
@@ -345,7 +371,7 @@ class CropDataApp(MDApp):
     def guardar_estado(self):
         self.escribir("estado.json", {
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
-            "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso,
+            "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla,
             "lugar": self.archivo("lugar", self.lugar)})
 
     def elegir_tema(self, t):
@@ -380,19 +406,19 @@ class CropDataApp(MDApp):
     def boton(self, s, activo, accion, claro=False, icono=None, **k):
         fondo = (G.FONDO if claro else G.PRIMARIO) if activo else (G.FICHA if claro else G.BOTON)
         tinta = (G.PRIMARIO if claro else G.FONDO) if activo else (G.FONDO if claro else G.TINTA)
-        b = Boton(md_bg_color=fondo, radius=[dp(12)] * 4, size_hint_y=None, height=dp(44), padding=(dp(6), 0), **k)
+        b = Boton(md_bg_color=fondo, radius=[dp(9)] * 4, size_hint_y=None, height=dp(34), padding=(dp(6), 0), **k)
         if icono:
-            b.add_widget(MDIcon(icon=icono, theme_text_color="Custom", text_color=tinta, size_hint_x=None, width=dp(26),
+            b.add_widget(MDIcon(icon=icono, theme_text_color="Custom", text_color=tinta, size_hint=(None, None), size=(dp(22), dp(22)), theme_font_size="Custom", font_size="18sp",
                                 pos_hint={"center_y": .5}))
-        b.add_widget(MDLabel(text=s, halign="center", theme_font_size="Custom", font_size="13sp", bold=activo,
+        b.add_widget(MDLabel(text=s, halign="center", theme_font_size="Custom", font_size="12.5sp", bold=activo,
                              theme_text_color="Custom", text_color=tinta, shorten=True, shorten_from="right"))
         b.bind(on_release=lambda *_: accion())
         return b
 
     def boton_icono(self, icono, accion):
-        b = Boton(md_bg_color=G.FICHA, radius=[dp(12)] * 4, size_hint=(None, None), size=(dp(44), dp(44)),
-                  padding=(dp(10), 0))
-        b.add_widget(MDIcon(icon=icono, halign="center", theme_text_color="Custom", text_color=G.FONDO,
+        b = Boton(md_bg_color=G.FICHA, radius=[dp(9)] * 4, size_hint=(None, None), size=(dp(36), dp(34)),
+                  padding=(dp(8), 0))
+        b.add_widget(MDIcon(icon=icono, halign="center", theme_font_size="Custom", font_size="20sp", theme_text_color="Custom", text_color=G.FONDO,
                             pos_hint={"center_y": .5}, size_hint_x=1))
         b.bind(on_release=lambda *_: accion())
         return b
@@ -451,6 +477,10 @@ class CropDataApp(MDApp):
             self.elegir_cultivo(self.clave, n)
         v.cuerpo.add_widget(self.boton("Guardar variedad", True, guardar))
         v.open()
+
+    def abrir_temporada(self):
+        op = [(a, I.nombre(a), "en curso" if self.m.en_curso(a) else "") for a in reversed(self.m.anios)]
+        Selector("Temporada principal", op, self.sel, self.elegir_serie).open()
 
     def abrir_contra(self):
         op = [(PROM, "Solo el promedio de 5 temporadas", f"{I.nombre(self.m.completas[0])} a {I.nombre(self.m.completas[-1])}")]
@@ -518,24 +548,55 @@ class CropDataApp(MDApp):
 
     def pintar_cabecera(self):
         self.marcar_pestana()
+        propia = self.sm.current == "Pronóstico"  # esa pantalla trae su propia barra de búsqueda
+        if propia and self.cab.parent:
+            self.raiz.remove_widget(self.cab)
+        elif not propia and not self.cab.parent:
+            self.raiz.add_widget(self.cab, index=len(self.raiz.children))
         self.cab.clear_widgets()
         c = self.cultivo()
         self.cab.add_widget(self.fila([
             self.boton(self.lugar["nombre"], True, self.abrir_mapa, True, "map-marker"),
             self.boton(self.rotulo(c), True, self.abrir_cultivos, True, "fruit-cherries"),
+            self.boton_icono("information-outline", self.abrir_origen),
             self.boton_icono("palette-outline", self.abrir_temas)]))
-        if self.sm.current == "Pronóstico":
-            return
+        b = "promedio" if self.contra == PROM else I.nombre(self.contra)
+        contra = texto("contra", 12.5, G.FONDO, halign="center", size_hint_x=.42, pos_hint={"center_y": .5})
         self.cab.add_widget(self.fila([
-            self.boton(I.nombre(a)[2:], a == self.sel, lambda a=a: self.elegir_serie(a), True) for a in self.m.anios]))
-        contra = "solo el promedio" if self.contra == PROM else I.nombre(self.contra)
-        self.cab.add_widget(self.fila([
-            self.boton(f"Comparar con: {contra}", False, self.abrir_contra, True, "compare-horizontal"),
-            self.boton("Origen", False, self.abrir_origen, True, "information-outline", size_hint_x=.42)]))
+            self.boton_serie(I.nombre(self.sel), G.SERIE_A, self.abrir_temporada), contra,
+            self.boton_serie(b, G.NORMAL if self.contra == PROM else G.SERIE_B, self.abrir_contra)]))
+
+    def boton_serie(self, s, color, accion):
+        """Selector de temporada con su color del gráfico."""
+        b = Boton(md_bg_color=G.FONDO, radius=[dp(9)] * 4, size_hint_y=None, height=dp(34), padding=(dp(10), 0), spacing=dp(8))
+        b.add_widget(MDBoxLayout(md_bg_color=color, radius=[dp(3)] * 4, size_hint=(None, None), size=(dp(12), dp(12)),
+                                 pos_hint={"center_y": .5}))
+        b.add_widget(texto(s, 13.5, bold=True, pos_hint={"center_y": .5}))
+        b.add_widget(MDIcon(icon="chevron-down", theme_text_color="Custom", text_color=G.SUAVE, size_hint=(None, None),
+                            size=(dp(20), dp(20)), theme_font_size="Custom", font_size="18sp", pos_hint={"center_y": .5}))
+        b.bind(on_release=lambda *_: accion())
+        return b
+
+    def pestanas(self, opciones, actual, accion):
+        """Fila de textos que se desliza de lado; la activa va subrayada."""
+        f = MDBoxLayout(adaptive_width=True, size_hint_y=None, height=dp(34), spacing=dp(4))
+        for v, t in opciones:
+            b = Boton(orientation="vertical", size_hint=(None, None), height=dp(34), padding=(dp(9), 0), adaptive_width=True)
+            l = MDLabel(text=t, adaptive_width=True, bold=v == actual, theme_font_size="Custom", font_size="13.5sp",
+                        theme_text_color="Custom", text_color=G.PRIMARIO if v == actual else G.SUAVE)
+            b.add_widget(l)
+            b.add_widget(MDBoxLayout(size_hint_y=None, height=dp(2.5), md_bg_color=G.PRIMARIO if v == actual else (0, 0, 0, 0)))
+            b.bind(on_release=lambda _, v=v: accion(v))
+            f.add_widget(b)
+        sv = Deslizador(do_scroll_y=False, size_hint_y=None, height=dp(34), bar_width=0, scroll_timeout=10 ** 6, scroll_distance=dp(8))
+        sv.add_widget(f)
+        return sv
 
     def pintar_vista(self):
         n = self.sm.current
         self.pintado[n] = self.cambio
+        if n == "Pronóstico":
+            return self.pintar_pronostico()
         self.cont[n].clear_widgets()
         for w in self.vistas[n]():
             self.cont[n].add_widget(w)
@@ -572,6 +633,8 @@ class CropDataApp(MDApp):
 
     def abrir_mapa(self):
         self.estado, self.hallados = "", []
+        self.punto = {k: self.lugar.get(k, "") for k in ("nombre", "detalle", "lat", "lon")}
+        self.pendiente = False
         self.pintar_mapa()
         self.mv.open()
 
@@ -598,6 +661,8 @@ class CropDataApp(MDApp):
         if self.estado:
             self.abajo.add_widget(texto(self.estado, 14, G.PRIMARIO))
         self.abajo.add_widget(self.boton("Analizar este lugar", True, self.analizar))
+        if hasattr(self, "pildora"):
+            self.pintar_pildora()
 
     def marcar(self, lat, lon, nombre="Punto elegido", detalle=""):
         self.punto = {"nombre": nombre, "detalle": detalle, "lat": round(lat, 4), "lon": round(lon, 4)}
@@ -673,7 +738,7 @@ class CropDataApp(MDApp):
         lugar = self.lugar
         self.intento_pron = datetime.now()
         self.aviso_pron = "Actualizando pronóstico…"
-        self.pintar()
+        self.pintar_pildora()
 
         def listo(r, e):
             if lugar is not self.lugar:
@@ -748,9 +813,7 @@ class CropDataApp(MDApp):
 
     def clima(self):
         m, a, b, var = self.m, self.sel, self.contra, self.var
-        ks = list(VARIABLES.items())
-        yield caja(*[self.fila([self.boton(n, v == var, lambda v=v: self.elegir("var", v)) for n, v in g])
-                     for g in (ks[:3], ks[3:])], sep=6)
+        yield self.pestanas([(v, n) for n, v in VARIABLES.items()], var, lambda v: self.elegir("var", v))
         titulo, unidad, dec, origen, ind = FICHA[var]
         c = self.cultivo()
         serie = lambda x, e: {"nombre": "Prom." if x == PROM else I.nombre(x)[2:], "estilo": e, "puntos": m.diaria(x, var)}
@@ -769,9 +832,9 @@ class CropDataApp(MDApp):
         yield tarjeta(texto(titulo + (f" de {self.rotulo(c).lower()}" if var == "gdd" and not c["variedad"] else
                                       f", {self.rotulo(c)}" if var == "gdd" else ""), 16, bold=True),
                       g,
-                      self.fila([self.boton("Año", False, lambda: acercar(365)), self.boton("Mes", False, lambda: acercar(31)),
-                                 self.boton("Semana", False, lambda: acercar(8)),
-                                 self.boton("−", False, lambda: acercar(g.dias * 1.6)), self.boton("+", False, lambda: acercar(g.dias / 1.6))]),
+                      self.fila([self.boton(t, False, f) for t, f in (
+                          ("Año", lambda: acercar(365)), ("Mes", lambda: acercar(31)), ("Semana", lambda: acercar(8)),
+                          ("−", lambda: acercar(g.dias * 1.6)), ("+", lambda: acercar(g.dias / 1.6)))]),
                       self.fila([self.boton("Promedio 5 años", self.ver_prom, lambda: self.alternar("ver_prom")),
                                  self.boton("Otras temporadas", self.ver_otras, lambda: self.alternar("ver_otras"))]),
                       texto(f"Desliza el gráfico hacia los lados y toca un día para ver sus valores. Fuente: {origen}.", 12, G.SUAVE))
@@ -809,44 +872,214 @@ class CropDataApp(MDApp):
             barras(lambda x: m.indicadores(x)[k]), self.sel, None if self.contra == PROM else self.contra, " " + u),
             texto(nota, 12, G.SUAVE))
 
-    def pronostico(self):
-        if self.aviso_pron:
-            yield tarjeta(texto(self.aviso_pron, 14), color=G.hx("#ffe9b8"))
-        l = self.lugar
+    def crear_pronostico(self):
+        """Partes fijas de la pantalla: buscador y mapa. Lo de abajo se rehace al cambiar algo."""
+        ic = lambda n, f, t=24: self._icono_plano(n, f, t)
+        self.busca = Boton(spacing=dp(8))
+        self.busca_txt = texto("", 21, G.FONDO, pos_hint={"center_y": .5})
+        self.busca_txt.shorten, self.busca_txt.shorten_from = True, "right"
+        self.busca.add_widget(ic("magnify", None))
+        self.busca.add_widget(self.busca_txt)
+        self.busca.bind(on_release=lambda *_: self.abrir_mapa())
+        arriba = MDBoxLayout(size_hint_y=None, height=dp(48), md_bg_color=OSCURO, padding=(dp(12), 0), spacing=dp(6))
+        arriba.add_widget(self.busca)
+        arriba.add_widget(ic("fruit-cherries", self.abrir_cultivos))
+        arriba.add_widget(ic("crosshairs-gps", lambda: self.centrar_mapa(self.lugar)))
+        arriba.add_widget(ic("heart-outline", self.abrir_guardados))
+        self.mapa_p = Mapa(self.marcar_en_pronostico, lat=self.demo["lat"], lon=self.demo["lon"], zoom=10,
+                           cache_dir=str(self.dir / "mapas"), size_hint=(1, 1))
+        self.mapa_p.map_source = self.mapa.map_source
+        self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
+        self.mapa_p.add_marker(self.pin_p)
+        self.insignia = MDBoxLayout(orientation="vertical", size_hint=(None, None), size=(dp(54), dp(46)),
+                                    pos_hint={"x": .03, "y": .06})
+        self.pildora = Boton(size_hint=(None, None), size=(dp(210), dp(34)), radius=[dp(17)] * 4, pos_hint={"center_x": .55, "y": .07})
+        self.pildora_txt = MDLabel(text="", halign="center", bold=True, theme_font_size="Custom", font_size="13sp",
+                                   theme_text_color="Custom", text_color=G.FONDO)
+        self.pildora.add_widget(self.pildora_txt)
+        self.pildora.bind(on_release=lambda *_: self.pendiente and self.analizar())
+        self.pendiente = False
+        self.zona_mapa = RelativeLayout()  # MapView solo dibuja bien si su origen es (0, 0)
+        self.mapa_p.bind(size=lambda m, _: Clock.schedule_once(lambda *_: (m.center_on(*self.centro_mapa), m.trigger_update(True)), 0))
+        self.zona_mapa.add_widget(self.mapa_p)
+        self.zona_mapa.add_widget(self.insignia)
+        self.pron_abajo = MDBoxLayout(orientation="vertical", adaptive_height=True)
+        for w in (arriba, self.zona_mapa, self.pron_abajo):
+            self.cont["Pronóstico"].add_widget(w)
+
+    def _icono_plano(self, n, f, t=24, color=None):
+        i = MDIcon(icon=n, theme_text_color="Custom", text_color=color or G.FONDO, theme_font_size="Custom", font_size=f"{t}sp",
+                   size_hint=(None, None), size=(dp(t + 4), dp(t + 4)), pos_hint={"center_y": .5})
+        if not f:
+            return i
+        b = Boton(size_hint=(None, 1), width=dp(t + 14), padding=(dp(5), 0))
+        b.add_widget(i)
+        b.bind(on_release=lambda *_: f())
+        return b
+
+    def centrar_mapa(self, l):
+        self.centro_mapa = l["lat"], l["lon"]
+        self.mapa_p.center_on(*self.centro_mapa)
+
+    def marcar_en_pronostico(self, lat, lon):
+        self.pendiente = True
+        self.centro_mapa = lat, lon
+        self.marcar(lat, lon)
+        self.pin_p.lat, self.pin_p.lon = lat, lon
+        self.mapa_p.trigger_update(True)
+        self.pintar_pildora()
+
+    def pintar_pildora(self):
+        t = self.estado or ("Ver pronóstico aquí" if self.pendiente else self.aviso_pron)
+        self.pildora_txt.text = t
+        self.pildora.md_bg_color = G.PRIMARIO
+        self.pildora.width = min(dp(330), dp(40 + 7.4 * len(t)))
+        self.mapa_p.paneles = [self.insignia] + ([self.pildora] if t else [])
+        if self.pildora.parent:
+            self.zona_mapa.remove_widget(self.pildora)
+        if t:
+            self.zona_mapa.add_widget(self.pildora)
+
+    def abrir_guardados(self):
+        op = [(self.archivo("lugar", l), l["nombre"], f"{l.get('detalle', '')}  {fmt(l['lat'], 3)}, {fmt(l['lon'], 3)}".strip())
+              for l in self.lugares]
+
+        def elegir(n):
+            l = self.leer(n, None) or (self.demo if n == self.archivo("lugar", self.demo) else None)
+            if l:
+                self.usar_lugar(l)
+                self.refrescar_pron()
+                self.actualizar_clima()
+        Selector("Lugares guardados", op, self.archivo("lugar", self.lugar), elegir).open()
+
+    def pintar_pronostico(self):
+        """Tira de días, tabla por horas y barra de opciones."""
+        l, z = self.lugar, self.pron_abajo
+        self.busca_txt.text = l["nombre"]
+        z.clear_widgets()
+        self.pintar_pildora()
         horas = fuentes.horas_pronostico(self.pron, self.modelo_pron, l["lat"], l["lon"], self.paso) if self.pron else []
-        if not self.pron:
-            yield tarjeta(texto("Aún no hay pronóstico para este lugar.", 15),
-                          self.fila([self.boton("Descargar pronóstico", True, self.actualizar_pron)]))
-            return
-        nom, centro = fuentes.MODELOS[self.modelo_pron]
-        c, ahora = self.cultivo(), fuentes.hora_local(self.pron)
-        gd = {date.fromisoformat(d["f"]): f"+{fmt(I.gdd_dia(d['h'], c['tb'], c['tu']))} GD" for d in self.pron_dias.get(self.modelo_pron, [])}
+        self.pintar_insignia()
         if horas:
-            tira = TiraDias(horas, lambda d: tabla.ir_a(datetime(d.year, d.month, d.day)), gd)
-            tabla = TablaHoras(horas, ahora, self.paso, lambda f: tira.marcar(f.date()),
-                               ahora - timedelta(hours=self.paso))
-            cuerpo = [tira, tabla]
+            c, ahora = self.cultivo(), fuentes.hora_local(self.pron)
+            notas, mods = {}, {}
+            if self.modo_tabla == "agro":
+                notas = {date.fromisoformat(d["f"]): f"+{fmt(I.gdd_dia(d['h'], c['tb'], c['tu']), 1)} GD {self.rotulo(c).lower()}"
+                         for d in self.pron_dias.get(self.modelo_pron, [])}
+            elif self.modo_tabla == "comparar":
+                mods = {fuentes.MODELOS[k][0]: {h["hora"]: (h["t"], h["pp"]) for h in
+                                                fuentes.horas_pronostico(self.pron, k, l["lat"], l["lon"], self.paso)}
+                        for k in self.pron["modelos"]}
+            tira = TiraDias(horas, lambda d: tabla.ir_a(datetime(d.year, d.month, d.day)))
+
+            def seguir():
+                tira.seguir(*tabla.tramo())
+                self.ver_hora = tabla.primera()
+            ini = self.ver_hora if self.ver_hora and self.ver_hora >= horas[0]["hora"] else horas[0]["hora"]
+            tabla = TablaHoras(horas, ahora, self.paso, self.modo_tabla, mods, notas, seguir, ini)
+            z.add_widget(tira)
+            z.add_widget(tabla)
         else:
-            cuerpo = [texto("Este modelo no tiene datos vigentes para este lugar. Prueba otro o actualiza.", 14)]
-        ks = [k for k in fuentes.MODELOS if k in self.pron["modelos"]]
-        modelos = [self.boton(fuentes.MODELOS[k][0], k == self.modelo_pron, lambda k=k: self.elegir("modelo_pron", k)) for k in ks]
-        em = datetime.fromisoformat(self.pron["emitido"]) + timedelta(seconds=self.pron["desfase"])
-        yield tarjeta(caja(texto(f"{nom}", 16, bold=True), texto(centro, 12, G.SUAVE, halign="right", pos_hint={"center_y": .5}),
-                           orient="horizontal"), *cuerpo,
-                      self.fila([self.boton("Cada 1 hora", self.paso == 1, lambda: self.elegir_paso(1)),
-                                 self.boton("Cada 3 horas", self.paso == 3, lambda: self.elegir_paso(3))]),
-                      *[self.fila(modelos[i:i + 4]) for i in range(0, len(modelos), 4)],
-                      self.fila([self.boton("Otros modelos", False, self.abrir_modelos),
-                                 self.boton("Actualizar", False, self.actualizar_pron, icono="refresh")]),
-                      texto(f"Descargado el {fecha(em.date())} a las {em:%H:%M}. Hora local de {l['nombre']}. Los modelos calculan tramos "
-                            "de 1 a 6 horas según el día: lo intermedio está interpolado. Después del día 7 es solo una tendencia.",
-                            12, G.SUAVE))
-        filas = [texto("Los modelos, lado a lado", 16, bold=True),
-                 texto(f"Próximos 7 días. GD con base {fmt(c['tb'], 1)} °C de {self.rotulo(c)}.", 12, G.SUAVE)]
+            t = ("Este modelo no tiene datos vigentes para este lugar. Elige otra fuente." if self.pron
+                 else "Aún no hay pronóstico para este lugar. Toca actualizar.")
+            z.add_widget(caja(texto(t, 14, halign="center"), padding=dp(20), md_bg_color=G.FONDO))
+        z.add_widget(self.barra_opciones())
+        if self.panel:
+            z.add_widget(self.panel_opciones())
+
+    def pintar_insignia(self):
+        """Temperatura y viento de este momento según el modelo elegido."""
+        self.insignia.clear_widgets()
+        h = fuentes.horas_pronostico(self.pron, self.modelo_pron, self.lugar["lat"], self.lugar["lon"]) if self.pron else []
+        ya = fuentes.hora_local(self.pron) if self.pron else None
+        v = next((x for x in h if x["hora"] <= ya < x["hora"] + timedelta(hours=1)), None) if h else None
+        if not v:
+            return
+        for t, tam, color, r in ((f"{fmt(v['t'])}°", 19, "#f7ee5a", [dp(20), dp(20), 0, 0]),
+                                 (f"{fmt(v['vv'] or 0)} km/h", 10.5, "#9ccdf3", [0, 0, dp(20), dp(20)])):
+            b = MDBoxLayout(md_bg_color=G.hx(color), radius=r, size_hint_y=1.5 if tam > 15 else 1)
+            b.add_widget(MDLabel(text=t, halign="center", theme_font_size="Custom", font_size=f"{tam}sp",
+                                 theme_text_color="Custom", text_color=G.TINTA))
+            self.insignia.add_widget(b)
+
+    MODOS = {"basico": ("Básico", "weather-partly-cloudy"), "agro": ("Agrícola", "sprout"), "comparar": ("Comparar", "compare")}
+
+    def barra_opciones(self):
+        f = MDBoxLayout(size_hint_y=None, height=dp(46), md_bg_color=G.PRIMARIO, padding=(dp(12), 0, dp(6), 0))
+
+        def abrir():
+            self.panel = not self.panel
+            self.pintar_pronostico()
+        fuente = "todos" if self.modo_tabla == "comparar" else fuentes.MODELOS[self.modelo_pron][0]
+        for ic, chico, grande in (("clock-outline", "pronóstico", "1 hora" if self.paso == 1 else "3 horas"),
+                                  ("eye-outline", "Mostrar como:", self.MODOS[self.modo_tabla][0]), ("layers-triple", "Fuente:", fuente)):
+            b = Boton(spacing=dp(6))
+            b.add_widget(self._icono_plano(ic, None, 20))
+            v = caja(texto(chico, 10, (1, 1, 1, .85)), caja(
+                texto(grande, 14, G.FONDO, adaptive_width=True),
+                self._icono_plano("chevron-down" if self.panel else "chevron-up", None, 16), MDBoxLayout(), orient="horizontal", sep=2),
+                sep=0, pos_hint={"center_y": .5})
+            b.add_widget(v)
+            b.bind(on_release=lambda *_: abrir())
+            f.add_widget(b)
+        f.add_widget(self._icono_plano("refresh", self.actualizar_pron, 24))
+        return f
+
+    def panel_opciones(self):
+        """Opciones desplegadas bajo la barra, en texto y sin ocupar más de lo necesario."""
+        def ficha(t, activa, accion, icono=None):
+            b = Boton(size_hint=(None, None), height=dp(30), adaptive_width=True, padding=(dp(10), 0), spacing=dp(5), radius=[dp(15)] * 4,
+                      md_bg_color=(1, 1, 1, .28) if activa else (0, 0, 0, 0))
+            if icono:
+                b.add_widget(self._icono_plano(icono, None, 16))
+            b.add_widget(texto(t, 14, G.FONDO, adaptive_width=True, pos_hint={"center_y": .5}))
+            b.bind(on_release=lambda *_: accion())
+            return b
+
+        def linea(fichas):
+            f = MDBoxLayout(adaptive_width=True, size_hint_y=None, height=dp(32), spacing=dp(2))
+            for x in fichas:
+                f.add_widget(x)
+            sv = Deslizador(do_scroll_y=False, size_hint_y=None, height=dp(32), bar_width=0, scroll_timeout=10 ** 6, scroll_distance=dp(8))
+            sv.add_widget(f)
+            return sv
+
+        def modo(m):
+            self.modo_tabla = m
+            self.guardar_estado()
+            self.pintar_pronostico()
+
+        def modelo(k):
+            self.modelo_pron = k
+            if self.modo_tabla == "comparar":
+                self.modo_tabla = "basico"
+            self.pintar_pronostico()
+        ks = [k for k in fuentes.MODELOS if self.pron and k in self.pron["modelos"]]
+        nota = "Sin datos descargados."
+        if self.pron:
+            em = datetime.fromisoformat(self.pron["emitido"]) + timedelta(seconds=self.pron["desfase"])
+            nota = (f"Descargado el {fecha(em.date())} a las {em:%H:%M}. Hora local. Los modelos calculan cada 1 a 6 horas; "
+                    "lo intermedio está interpolado.")
+        if self.modo_tabla == "comparar":
+            nota = "Temperatura de cada modelo. La raya azul indica que ese modelo ve lluvia. " + nota
+        return caja(
+            linea([ficha(t, m == self.modo_tabla, lambda m=m: modo(m), ic) for m, (t, ic) in self.MODOS.items()]),
+            linea([ficha(fuentes.MODELOS[k][0], k == self.modelo_pron and self.modo_tabla != "comparar", lambda k=k: modelo(k)) for k in ks] +
+                  [ficha("meteoblue", False, self.abrir_modelos)]),
+            linea([ficha("Cada 1 h", self.paso == 1, lambda: self.elegir_paso(1)), ficha("Cada 3 h", self.paso == 3, lambda: self.elegir_paso(3)),
+                   ficha("Resumen de 7 días", False, self.abrir_semana, "table")]),
+            texto(nota, 10.5, (1, 1, 1, .85)), sep=2, padding=(dp(8), dp(2), dp(8), dp(8)), md_bg_color=G.PRIMARIO)
+
+    def abrir_semana(self):
+        """Tabla de modelos lado a lado para los próximos 7 días."""
+        if not self.pron:
+            return
+        c = self.cultivo()
         celda = lambda *t: caja(*[texto(x, 13, bold=i == 0, halign="left" if i == 0 else "right",
                                         size_hint_x=1.5 if i == 0 else 1) for i, x in enumerate(t)], orient="horizontal")
-        filas.append(celda("Modelo", "Lluvia", "Máxima", "Mínima", "GD"))
-        corto, hoy = False, ahora.date().isoformat()
+        filas = [texto(f"GD con base {fmt(c['tb'], 1)} °C de {self.rotulo(c)}.", 12, G.SUAVE),
+                 celda("Modelo", "Lluvia", "Máxima", "Mínima", "GD")]
+        corto, hoy = False, fuentes.hora_local(self.pron).date().isoformat()
         for k, v in self.pron_dias.items():
             v = [d for d in v if d["f"] >= hoy][:7]
             if not v:
@@ -859,12 +1092,12 @@ class CropDataApp(MDApp):
         if corto:
             filas.append(texto("Entre paréntesis, los modelos que pronostican menos de 7 días: su lluvia y sus GD "
                                "no son comparables con el resto.", 12, G.SUAVE))
-        yield tarjeta(*filas)
+        Hoja("Próximos 7 días por modelo", filas).open()
 
     def elegir_paso(self, n):
         self.paso = n
         self.guardar_estado()
-        self.pintar()
+        self.pintar_pronostico()
 
     def satelite(self):
         m, a = self.m, self.sel

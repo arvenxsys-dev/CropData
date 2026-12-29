@@ -55,26 +55,36 @@ def graficos(*_):
 
 
 def tabla(*_):
-    t, pag = buscar("TablaHoras"), app.sm.current_screen.children[0]
-    x0, y0 = t.corrido, pag.scroll_y
+    t = buscar("TablaHoras")
+    x0, mapa = t.corrido, (app.mapa_p.lat, app.mapa_p.lon)
 
     def lado():
-        revisar("arrastrar de lado desliza las horas", t.corrido > x0 + 40 and abs(pag.scroll_y - y0) < .01)
-        x1 = t.corrido
-        arrastrar(t, 0, 160, lambda: vertical(x1))
-
-    def vertical(x1):
-        revisar("arrastrar hacia arriba mueve la página", pag.scroll_y < y0 - .02 and abs(t.corrido - x1) < 5)
-        pag.scroll_y = 1
-        Clock.schedule_once(dia, .4)
-
-    def dia(*_):
+        revisar("arrastrar de lado desliza las horas y no el mapa", t.corrido > x0 + 40 and
+                abs(app.mapa_p.lon - mapa[1]) < 1e-6)
         tira = buscar("TiraDias")
-        x, y = tira.to_window(tira.x + tira.col * 2.5 - tira.corrido, tira.center_y)
-        n = int((tira.corrido + tira.col * 2.5 - tira.corrido + tira.corrido) // tira.col)
-        tocar(x, y)
-        Clock.schedule_once(lambda *_: (revisar("tocar un día lleva a sus horas", t.primera().date() == tira.dias[n][0]), clima()), .6)
+        revisar("el indicador sigue a la tabla", tira.visto[0] > .01)
+        n = int((tira.corrido + tira.col * 2.5) // tira.col)
+        tocar(*tira.to_window(tira.x + tira.col * 2.5, tira.center_y))
+        Clock.schedule_once(lambda *_: (revisar("tocar un día lleva a sus horas", t.primera().date() == tira.dias[n][0]), opciones()), .6)
     arrastrar(t, -170, 0, lado)
+
+
+def opciones():
+    b = app.pron_abajo.children[0].children[-1]
+    tocar(*b.to_window(*b.center))
+    Clock.schedule_once(lambda *_: (revisar("la barra despliega las opciones", app.panel), mapa_chico()), .5)
+
+
+def mapa_chico():
+    m = app.mapa_p
+    tocar(*m.to_window(m.width * .75, m.height * .7))
+
+    def listo(*_):
+        p = app.punto
+        revisar("tocar el mapa del pronóstico elige un punto", app.pendiente and p["lon"] > app.lugar["lon"] and p["lat"] > app.lugar["lat"])
+        tocar(*app.pildora.to_window(*app.pildora.center))
+        Clock.schedule_once(lambda *_: (revisar("y lo analiza sin moverlo", pedidos == [(p["lat"], p["lon"])]), pedidos.clear(), clima()), 1)
+    Clock.schedule_once(listo, .4)
 
 
 def clima():
@@ -89,8 +99,15 @@ def zoom(*_):
         revisar("tocar el gráfico marca un día", g.marca is not None and 180 < g.marca < 280)
         g.zoom(31); a = g.visible()[0]
         Clock.schedule_once(lambda *_: arrastrar(g, 150, 0, lambda: (
-            revisar("arrastrar el gráfico con zoom retrocede días", g.visible()[0] < a - 5), abrir())), .3)
+            revisar("arrastrar el gráfico con zoom retrocede días", g.visible()[0] < a - 5), pagina(g))), .3)
     Clock.schedule_once(leer, .5)
+
+
+def pagina(g):
+    p = app.sm.current_screen.children[0]
+    y0, x0 = p.scroll_y, g.corrido
+    arrastrar(g, 0, 160, lambda: (revisar("arrastrar hacia arriba sobre el gráfico mueve la página",
+                                          p.scroll_y < y0 - .02 and abs(g.corrido - x0) < 5), abrir()))
 
 
 def abrir(*_):

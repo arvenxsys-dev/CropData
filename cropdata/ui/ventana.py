@@ -119,7 +119,12 @@ class Ventana(FloatLayout):
     def mostrar(self, x, suave=False):
         """Lleva el píxel x del contenido al borde izquierdo."""
         r = self.hoja.width - self.sv.width
+        if self.sv.effect_x:  # si venía deslizándose, la inercia ganaría
+            self.sv.effect_x.velocity = 0
+            self.sv.effect_x.is_manual = False
         self.sv.scroll_x = 0 if r <= 0 else max(0, min(1, x / r))
+        if self.sv.effect_x:
+            self.sv._update_effect_bounds()
         self._ev()
 
     def ancho(self):
@@ -335,55 +340,104 @@ class GraficoTiempo(Ventana):
 
 
 # --- pronóstico ---------------------------------------------------------------
-def icono(v):
-    """(ícono, color) según lluvia, nubosidad y hora."""
+OSCURO, SOLV, LUNA = hx("#4b4b4b"), hx("#f8b400"), hx("#8cc9ea")
+DIAS_LARGOS = "LUNES MARTES MIÉRCOLES JUEVES VIERNES SÁBADO DOMINGO".split()
+
+
+def cielo(v):
+    """Tipo de cielo según lluvia, nubosidad y hora."""
     pp, nu = v["pp"] or 0, v["nu"]
-    if pp >= 2:
-        return "weather-pouring", AGUA
     if pp >= .2:
-        return "weather-rainy", AGUA
-    if nu is None or nu < 25:
-        return ("weather-sunny", SOL) if v["dia"] else ("weather-night", hx("#5a6fa8"))
-    if nu < 75:
-        return ("weather-partly-cloudy", SOL) if v["dia"] else ("weather-night-partly-cloudy", hx("#5a6fa8"))
-    return "weather-cloudy", NUBE
+        return "lluvia"
+    if nu is not None and nu >= 80:
+        return "nublado"
+    if nu is not None and nu >= 25:
+        return "parcial" if v["dia"] else "parcial noche"
+    return "sol" if v["dia"] else "luna"
 
 
-def tono_viento(v):
-    """Fondo de rachas: claro hasta 15 km/h, celeste, verde, amarillo y naranjo sobre 50."""
-    tr = [(0, "#ffffff"), (15, "#d8eef9"), (25, "#bfe8cf"), (35, "#f7e59a"), (50, "#f6b98a"), (75, "#ec8d8d")]
-    for (a, c), (b, d) in zip(tr, tr[1:]):
+def dibujar_cielo(w, tipo, x, y, r, oscuro=False):
+    """Ícono relleno centrado en (x, y) con radio r (dp ya aplicados)."""
+    from math import cos, pi, sin
+    gris = hx("#c9c9c9" if oscuro else "#a9a9a9")
+    glifo = lambda n, gx, gy, t, c: w.texto(md_icons[n], gx, gy, ax=.5, tam=t, color=c, fuente="Icons")
+    pt = r / dp(1)
+
+    def sol(cx, cy, q):
+        Color(*SOLV)
+        Ellipse(pos=(cx - q * .56, cy - q * .56), size=(q * 1.12, q * 1.12))
+        for k in range(8):
+            a = k * pi / 4
+            c, s_ = cos(a), sin(a)
+            Triangle(points=[cx + c * q * 1.05, cy + s_ * q * 1.05, cx + c * q * .7 - s_ * q * .17, cy + s_ * q * .7 + c * q * .17,
+                             cx + c * q * .7 + s_ * q * .17, cy + s_ * q * .7 - c * q * .17])
+    if tipo == "sol":
+        sol(x, y, r)
+    elif tipo == "luna":
+        glifo("moon-waning-crescent", x, y, pt * 1.7, LUNA)
+    elif tipo == "nublado":
+        glifo("cloud", x - r * .35, y + r * .3, pt * 1.3, hx("#e2e2e2" if oscuro else "#c6c6c6"))
+        glifo("cloud", x + r * .2, y - r * .15, pt * 1.8, gris)
+    elif tipo == "lluvia":
+        glifo("cloud", x, y + r * .2, pt * 1.9, gris)
+        Color(*hx("#6cb8f5" if oscuro else "#257de0"))
+        for k in (-1, 0, 1):
+            Line(points=[x + k * r * .4 + r * .08, y - r * .5, x + k * r * .4 - r * .1, y - r * 1.02], width=dp(1.1))
+    else:
+        if tipo == "parcial":
+            sol(x - r * .4, y + r * .3, r * .72)
+        else:
+            glifo("moon-waning-crescent", x - r * .4, y + r * .35, pt * 1.15, LUNA)
+        glifo("cloud", x + r * .22, y - r * .22, pt * 1.75, gris)
+
+
+def _mezclar(tramos, v):
+    v = max(tramos[0][0], min(tramos[-1][0], v))
+    for (a, c), (b, d) in zip(tramos, tramos[1:]):
         if v <= b:
             f = (v - a) / (b - a)
             return [x + (y - x) * f for x, y in zip(hx(c), hx(d))]
-    return hx(tr[-1][1])
 
 
-def tono_temp(t):
-    tr = [(-5, "#9fc4f2"), (5, "#cfe3fa"), (15, "#fdf6d8"), (25, "#fbe0b0"), (32, "#f4b49a"), (40, "#e88b8b")]
-    t = max(tr[0][0], min(tr[-1][0], t))
-    for (a, c), (b, d) in zip(tr, tr[1:]):
-        if t <= b:
-            f = (t - a) / (b - a)
-            return [x + (y - x) * f for x, y in zip(hx(c), hx(d))]
+VIENTO = [(0, "#ffffff"), (11, "#ffffff"), (15, "#4fd5f3"), (21, "#17e07a"), (30, "#3ddc1c"), (38, "#c9d400"), (50, "#f59a16"), (75, "#e84040")]
+TEMPER = [(-5, "#a9c9f5"), (5, "#d5e6fb"), (14, "#fdf8dc"), (24, "#fbdcae"), (32, "#f4ab94"), (40, "#e88b8b")]
+_degradado = None
+
+
+def degradado():
+    """Textura vertical crema a rosa: el fondo de la curva de temperatura."""
+    global _degradado
+    if _degradado is None:
+        from kivy.graphics.texture import Texture
+        tr = [(0, "#f1fbe6"), (35, "#fcfadd"), (70, "#fbead0"), (100, "#f3c6b8")]
+        _degradado = Texture.create(size=(1, 64), colorfmt="rgb")
+        _degradado.blit_buffer(bytes(int(255 * c) for i in range(64) for c in _mezclar(tr, i / .63)[:3]), colorfmt="rgb", bufferfmt="ubyte")
+        _degradado.wrap = "clamp_to_edge"
+    return _degradado
 
 
 class TablaHoras(Ventana):
-    """Pronóstico hora a hora: columnas que se deslizan y rótulos fijos a la izquierda."""
+    """Pronóstico por horas a todo el ancho: ocho columnas visibles y rótulos fijos a la izquierda."""
 
-    izq = dp(80)
-    FILAS = (("hora", "Hora", "", 30), ("icono", "", "", 34), ("t", "Temperatura", "°C", 46), ("st", "Sens. térmica", "°C", 24),
-             ("pp", "Lluvia", "mm", 28), ("vv", "Viento", "km/h", 26), ("ra", "Rachas", "km/h", 26), ("dv", "Dirección", "", 28),
-             ("hr", "Humedad", "%", 26), ("dpv", "DPV", "kPa", 26))
-    CAB = 30
+    izq = dp(112)
+    COL = 34
+    CAB = 25
+    BASE = [("hora", "Hora", "h", 25), ("icono", "", "", 27), ("t", "Temperatura", "°C", 25), ("st", "Sens. térmica", "°C", 20),
+            ("pp", "Lluvia", "mm", 20), ("vv", "Viento", "km/h", 20), ("ra", "Rachas", "km/h", 17), ("dv", "Dir. viento", "", 20)]
+    AGRO = [("hr", "Humedad", "%", 19), ("dpv", "DPV", "kPa", 19)]
 
-    def __init__(self, horas, ahora, paso, avisar=None, inicio=None, **k):
-        self.horas, self.ahora, self.paso, self.avisar = horas, ahora, paso, avisar
-        self.col = dp(44 if paso == 3 else 40)
-        self._ini = inicio
+    def __init__(self, horas, ahora, paso, modo="basico", modelos=None, notas=None, avisar=None, inicio=None, **k):
+        """modelos: {nombre: {hora: (temperatura, lluvia)}} para el modo 'comparar'. notas: {día: texto}."""
+        self.horas, self.ahora, self.paso, self.avisar, self._ini = horas, ahora, paso, avisar, inicio
+        self.notas, self.modelos = notas or {}, modelos or {}
+        self.col = dp(self.COL)
+        if modo == "comparar":
+            self.filas = self.BASE[:2] + [(("mod", n), n, "°C", 23) for n in self.modelos]
+        else:
+            self.filas = self.BASE + (self.AGRO if modo == "agro" else [])
         t = [h["t"] for h in horas]
         self.tmin, self.tmax = min(t), max(t)
-        super().__init__(dp(self.CAB + sum(f[3] for f in self.FILAS)), **k)
+        super().__init__(dp(self.CAB + sum(f[3] for f in self.filas) + 5), **k)
 
     def ancho(self):
         return len(self.horas) * self.col
@@ -397,15 +451,19 @@ class TablaHoras(Ventana):
 
     def _ubicar(self, *_):
         super()._ubicar()
-        if self._ini and self.width > dp(150):
+        if self._ini and self.width > dp(200):
             self.mostrar(self.indice(self._ini) * self.col)
 
     def primera(self):
         return self.horas[min(len(self.horas) - 1, int(self.corrido / self.col + .5))]["hora"]
 
+    def tramo(self):
+        """Fracción visible del total, para el indicador de la tira de días."""
+        return self.corrido / self.hoja.width, (self.corrido + self.sv.width) / self.hoja.width
+
     def al_mover(self):
-        if self.avisar and self.width > dp(150):
-            self.avisar(self.primera())
+        if self.avisar and self.width > dp(200):
+            self.avisar()
 
     def pintar(self, w):
         L, R, c = self.x + self.izq, self.right, self.col
@@ -413,109 +471,146 @@ class TablaHoras(Ventana):
         i0, i1 = max(0, int(self.corrido / c)), min(len(self.horas), int((self.corrido + self.sv.width) / c) + 2)
         vis = [(i, self.horas[i], x0 + i * c) for i in range(i0, i1)]
         tope = self.top - dp(self.CAB)
-        for i, h, x in vis:  # noche
-            if not h["dia"]:
-                Color(*hx("#eceef6"))
-                a, b = max(L, x), min(R, x + c)
-                Rectangle(pos=(a, self.y), size=(max(0, b - a), tope - self.y))
-        f = (self.ahora - self.horas[0]["hora"]).total_seconds() / 3600 / self.paso
-        x = x0 + f * c
-        if L <= x <= R:
-            Color(*G.PRIMARIO)
-            G.guiones([x, self.y, x, tope], dp(4))
-        y = tope
-        for clave, _, _, alto in self.FILAS:
-            y -= dp(alto)
-            getattr(self, "_f_" + clave, self._f_num)(w, vis, y, dp(alto), clave, L, R)
-        for i, h, x in vis:  # separación de días
-            if h["hora"].hour == 0 and x >= L:
-                Color(*G.GRIS)
-                Rectangle(pos=(x, self.y), size=(1, self.height))
-        # columna fija
         Color(*G.FONDO)
-        Rectangle(pos=(self.x, self.y), size=(self.izq, self.height))
+        Rectangle(pos=self.pos, size=self.size)
+        for i, h, x in vis:
+            if not h["dia"]:
+                Color(*hx("#e9e9f4"))
+                Rectangle(pos=(x, self.y), size=(c + 1, tope - self.y))
+        claves = [f[0] for f in self.filas]
+        if "pp" in claves:
+            self._curva(vis, tope)
         y = tope
-        for clave, nombre, un, alto in self.FILAS:
+        for clave, _, _, alto in self.filas:
             y -= dp(alto)
-            w.texto(nombre, self.x, y + dp(alto) / 2 + (dp(6) if un else 0), color=G.TINTA if clave == "t" else G.SUAVE, tam=11)
-            if un:
-                w.texto(un, self.x, y + dp(alto) / 2 - dp(6), tam=9)
-        # rótulo del día: se queda pegado a la izquierda mientras dura
+            if isinstance(clave, tuple):
+                self._f_modelo(w, vis, y, dp(alto), clave[1])
+            else:
+                getattr(self, "_f_" + clave, self._f_num)(w, vis, y, dp(alto), clave)
+        for i, h, x in vis:
+            if h["hora"].hour == 0 and i:
+                Color(*hx("#b9b9c2"))
+                Rectangle(pos=(x, self.y), size=(1, self.height))
+        x = x0 + (self.ahora - self.horas[0]["hora"]).total_seconds() / 3600 / self.paso * c
+        if L <= x <= R:
+            Color(*G.SERIE_B[:3], .75)
+            Line(points=[x, self.y, x, self.top], width=1, dash_length=6, dash_offset=5)
         vistos = {}
         for i, h, x in vis:
             vistos.setdefault(h["hora"].date(), []).append(x)
-        for d, xs in vistos.items():
-            x = max(L, xs[0]) + dp(4)
-            fin = min(R, xs[-1] + c)
-            rot = f"{DIA[d.weekday()]} {d.day} {MES[d.month - 1]}"
-            if fin - x > dp(66):
-                w.texto(rot, x, self.top - dp(self.CAB / 2), color=G.TINTA, tam=13, bold=True)
+        for d, xs in vistos.items():  # el nombre del día queda a la vista mientras dura
+            x, fin = max(L, xs[0]) + dp(9), min(R, xs[-1] + c)
+            rot = f"{DIAS_LARGOS[d.weekday()]} {d.day}"
+            nota = self.notas.get(d, "")
+            if fin - x > dp(84):
+                an = w.texto(rot, x, self.top - dp(self.CAB / 2), color=hx("#555555"), tam=13)
+                if nota and fin - x > an + dp(92):
+                    w.texto(nota, x + an + dp(10), self.top - dp(self.CAB / 2), color=G.PRIMARIO, tam=11, bold=True)
+        Color(*hx("#ececec"))
+        Rectangle(pos=(self.x, self.y), size=(self.izq, self.height))
+        y = tope
+        for clave, nombre, un, alto in self.filas:
+            y -= dp(alto)
+            m = y + dp(alto) / 2
+            w.texto(nombre, L - dp(39), m, ax=1, tam=11 if len(nombre) < 15 else 9.5, color=hx("#7d7d7d"))
+            if clave == "hora":
+                w.texto(md_icons["clock-outline"], L - dp(19), m, ax=.5, tam=13, color=G.TINTA, fuente="Icons")
+            elif clave == "dv":
+                w.texto(md_icons["windsock"], L - dp(19), m, ax=.5, tam=14, color=G.TINTA, fuente="Icons")
+            elif un:
+                w.texto(un, L - dp(19), m, ax=.5, tam=11.5, color=G.TINTA)
 
-    def _dentro(self, x, L, R):
-        return x + self.col * .25 >= L and x + self.col * .75 <= R + self.col * .5
-
-    def _f_hora(self, w, vis, y, a, k, L, R):
-        for _, h, x in vis:
-            w.texto(str(h["hora"].hour), x + self.col / 2, y + a / 2, ax=.5, tam=14)
-
-    def _f_icono(self, w, vis, y, a, k, L, R):
-        for _, h, x in vis:
-            n, col = icono(h)
-            w.texto(md_icons[n], x + self.col / 2, y + a / 2, ax=.5, tam=23, color=col, fuente="Icons")
-
-    def _f_t(self, w, vis, y, a, k, L, R):
-        fy = lambda t: y + dp(2) + (t - self.tmin) / max(1, self.tmax - self.tmin) * (a - dp(6))
+    def _curva(self, vis, tope):
+        """Relleno de temperatura detrás de las filas de temperatura, sensación y lluvia."""
+        alto = {f[0]: dp(f[3]) for f in self.filas}
+        arriba = tope - alto["hora"] - alto["icono"] * .75
+        base = tope - sum(alto[k] for k in ("hora", "icono", "t", "st", "pp"))
         n = len(self.horas)
+        f = lambda t: .28 + .72 * (t - self.tmin) / max(1, self.tmax - self.tmin)
+        tex = degradado()
+        Color(1, 1, 1, .85)
         for i, h, x in vis:
+            a, b = f(h["t"]), f(self.horas[i + 1]["t"] if i + 1 < n else h["t"])
             m = x + self.col / 2
-            sig = self.horas[i + 1]["t"] if i + 1 < n else h["t"]
-            Color(*tono_temp((h["t"] + sig) / 2))
-            Quad(points=[m, y, m + self.col, y, m + self.col, fy(sig), m, fy(h["t"])])
-        for _, h, x in vis:
-            w.texto(f"{fmt(h['t'])}°", x + self.col / 2, y + a / 2, ax=.5, tam=16, color=G.TINTA, bold=True)
+            if i == 0:
+                Rectangle(pos=(x, base), size=(self.col / 2, a * (arriba - base)), texture=tex, tex_coords=(0, 0, 1, 0, 1, a, 0, a))
+            Quad(points=[m, base, m + self.col, base, m + self.col, base + b * (arriba - base), m, base + a * (arriba - base)],
+                 texture=tex, tex_coords=(0, 0, 1, 0, 1, b, 0, a))
 
-    def _f_num(self, w, vis, y, a, k, L, R):
-        dec = {"dpv": 1}.get(k, 0)
+    def _f_hora(self, w, vis, y, a, k):
+        for _, h, x in vis:
+            w.texto(str(h["hora"].hour), x + self.col / 2, y + a / 2, ax=.5, tam=13, color=hx("#8a8a8a"))
+
+    def _f_icono(self, w, vis, y, a, k):
+        for _, h, x in vis:
+            dibujar_cielo(w, cielo(h), x + self.col / 2, y + a / 2, dp(11))
+
+    def _f_t(self, w, vis, y, a, k):
+        for _, h, x in vis:
+            w.texto(f"{fmt(h['t'])}°", x + self.col / 2 + dp(1), y + a / 2, ax=.5, tam=15, color=hx("#111111"))
+
+    def _f_num(self, w, vis, y, a, k):
         for _, h, x in vis:
             v = h[k]
             if v is not None:
-                alto_dpv = k == "dpv" and v >= 1.5
-                w.texto(fmt(v, dec) + ("°" if k == "st" else ""), x + self.col / 2, y + a / 2, ax=.5, tam=13,
-                        color=G.TINTA if k in ("vv", "dpv") else G.SUAVE, bold=alto_dpv)
+                w.texto(fmt(v, 1 if k == "dpv" else 0) + ("°" if k == "st" else ""), x + self.col / 2, y + a / 2, ax=.5,
+                        tam=14 if k == "vv" else 12.5, color=hx("#222222") if k != "st" else hx("#8a8a8a"),
+                        bold=k == "dpv" and v >= 1.5)
 
-    def _f_pp(self, w, vis, y, a, k, L, R):
+    def _f_pp(self, w, vis, y, a, k):
         for _, h, x in vis:
             v = h["pp"] or 0
             if v >= .1:
-                Color(*AGUA[:3], .16 + min(v / 10, 1) * .45)
+                Color(*AGUA[:3], .22 + min(v / 10, 1) * .45)
                 Rectangle(pos=(x, y), size=(self.col, a))
-                w.texto(fmt(v, 1), x + self.col / 2, y + a / 2, ax=.5, tam=13, color=G.TINTA, bold=True)
+                w.texto(fmt(v, 1), x + self.col / 2, y + a / 2, ax=.5, tam=12, color=hx("#111111"))
 
-    def _f_ra(self, w, vis, y, a, k, L, R):
+    def _f_ra(self, w, vis, y, a, k):
+        n = len(self.horas)
+        for i, h, x in vis:
+            if h["ra"] is None:
+                continue
+            sig = self.horas[i + 1]["ra"] if i + 1 < n and self.horas[i + 1]["ra"] is not None else h["ra"]
+            ini = -.5 if i == 0 else 0
+            for q in range(int(ini * 4), 4):  # de centro a centro, para que el color pase suave
+                Color(*_mezclar(VIENTO, h["ra"] + (sig - h["ra"]) * max(0, q + .5) / 4))
+                Rectangle(pos=(x + self.col * (.5 + q / 4), y), size=(self.col / 4 + 1, a))
         for _, h, x in vis:
             if h["ra"] is not None:
-                Color(*tono_viento(h["ra"]))
-                Rectangle(pos=(x, y), size=(self.col + 1, a))
-                w.texto(fmt(h["ra"]), x + self.col / 2, y + a / 2, ax=.5, tam=13, color=G.TINTA)
+                w.texto(fmt(h["ra"]), x + self.col / 2, y + a / 2, ax=.5, tam=11, color=hx("#111111"))
 
-    def _f_dv(self, w, vis, y, a, k, L, R):
+    def _f_modelo(self, w, vis, y, a, nombre):
+        d = self.modelos[nombre]
+        for _, h, x in vis:
+            v = d.get(h["hora"])
+            if v is None:
+                continue
+            Color(*_mezclar(TEMPER, v[0]))
+            Rectangle(pos=(x, y + 1), size=(self.col + 1, a - 1))
+            if (v[1] or 0) >= .2:  # raya azul: ese modelo ve lluvia
+                Color(*AGUA)
+                Rectangle(pos=(x + dp(5), y + 1), size=(self.col - dp(10), dp(2.5)))
+            w.texto(f"{fmt(v[0])}°", x + self.col / 2 + dp(1), y + a / 2 + dp(1), ax=.5, tam=13, color=hx("#111111"))
+
+    def _f_dv(self, w, vis, y, a, k):
         from math import cos, radians, sin
+        Color(*hx("#54769c"))
         for _, h, x in vis:
             if h["dv"] is None:
                 continue
             g = radians(h["dv"] + 180)  # hacia dónde va
             sx, sy = sin(g), cos(g)
-            cx, cy, r = x + self.col / 2, y + a / 2, dp(8)
-            Color(*hx("#4d7296"))
-            Line(points=[cx - sx * r, cy - sy * r, cx + sx * r * .3, cy + sy * r * .3], width=dp(1.4), cap="none")
-            Triangle(points=[cx + sx * r, cy + sy * r, cx + sy * r * .6, cy - sx * r * .6, cx - sy * r * .6, cy + sx * r * .6])
+            cx, cy, r = x + self.col / 2, y + a / 2, dp(7.5)
+            Line(points=[cx - sx * r, cy - sy * r, cx, cy], width=dp(1.7), cap="none")
+            Triangle(points=[cx + sx * r, cy + sy * r, cx - sx * r * .1 + sy * r * .72, cy - sy * r * .1 - sx * r * .72,
+                             cx - sx * r * .1 - sy * r * .72, cy - sy * r * .1 + sx * r * .72])
 
 
 class TiraDias(Ventana):
-    """Resumen por día sobre la tabla: ícono, mínima, máxima, lluvia y curva de temperatura."""
+    """Franja oscura con un resumen por día y, abajo, qué parte de la tabla se está viendo."""
 
-    def __init__(self, horas, elegir, extra=None, **k):
-        self.elegir, self.sel, self.extra = elegir, horas[0]["hora"].date(), extra or {}
+    def __init__(self, horas, elegir, **k):
+        self.elegir, self.visto = elegir, (0, .1)
         g = {}
         for h in horas:
             g.setdefault(h["hora"].date(), []).append(h)
@@ -525,12 +620,10 @@ class TiraDias(Ventana):
             luz = [h for h in l if h["dia"]] or l
             nu = [h["nu"] for h in luz if h["nu"] is not None]
             pp = sum(h["pp"] or 0 for h in l)
-            ic = icono({"pp": 0 if pp < 1 else pp / 4, "nu": sum(nu) / len(nu) if nu else None, "dia": True})
-            self.dias.append((d, min(t), max(t), pp, ic, t))
-        ts = [x for d in self.dias for x in (d[1], d[2])]
-        self.lo, self.hi = min(ts), max(ts)
-        self.col = dp(74)
-        super().__init__(dp(112), **k)
+            self.dias.append((d, min(t), max(t), cielo({"pp": pp / 5, "nu": sum(nu) / len(nu) if nu else None, "dia": True}), t))
+        self.lo, self.hi = min(d[1] for d in self.dias), max(d[2] for d in self.dias)
+        self.col = dp(64)
+        super().__init__(dp(98), **k)
 
     def ancho(self):
         return len(self.dias) * self.col
@@ -540,40 +633,43 @@ class TiraDias(Ventana):
         if 0 <= i < len(self.dias):
             self.elegir(self.dias[i][0])
 
-    def marcar(self, d):
-        if d != self.sel:
-            self.sel = d
-            i = next((i for i, q in enumerate(self.dias) if q[0] == d), 0)
-            if not self.corrido <= i * self.col <= self.corrido + self.sv.width - self.col:
-                self.mostrar((i - .5) * self.col)
-            self._ev()
+    def seguir(self, a, b):
+        """La tabla muestra de la fracción a la b: mueve el indicador y, si hace falta, la tira."""
+        self.visto = a, b
+        x, r = a * self.hoja.width, self.hoja.width - self.sv.width
+        if r > 0 and not self.corrido - 1 <= x <= self.corrido + self.sv.width - self.col * 1.5:
+            self.mostrar(x - self.col * .5)
+        self._ev()
 
     def pintar(self, w):
         c, x0 = self.col, self.x - self.corrido
-        base, alto = self.y + dp(4), dp(28)
-        fy = lambda t: base + (t - self.lo) / max(1, self.hi - self.lo) * alto
-        for i, (d, tn, tx, pp, (ic, col), ts) in enumerate(self.dias):
+        Color(*OSCURO)
+        Rectangle(pos=self.pos, size=self.size)
+        base, alto = self.y + dp(18), dp(62)
+        fy = lambda t: base + (.08 + .92 * (t - self.lo) / max(1, self.hi - self.lo)) * alto
+        puntos = [(x0 + (i + (j + .5) / len(d[4])) * c, t) for i, d in enumerate(self.dias) for j, t in enumerate(d[4])]
+        for (p, a), (q, b) in zip(puntos, puntos[1:]):
+            if q >= self.x and p <= self.right:
+                Color(*_mezclar([(5, "#8f8a84"), (18, "#a8938a"), (28, "#c4a2b4"), (36, "#d08fa8")], (a + b) / 2)[:3], .55)
+                Quad(points=[p, base, q, base, q, fy(b), p, fy(a)])
+        for i, (d, tn, tx, ci, _) in enumerate(self.dias):
             x = x0 + i * c
             if x + c < self.x or x > self.right:
                 continue
-            a, b = max(self.x, x), min(self.right, x + c)
-            Color(*(G.PILDORA if d == self.sel else G.TINTE))
-            Rectangle(pos=(a, self.y), size=(b - a, self.height))
-            Color(*G.PRIMARIO[:3], .28)
-            n = len(ts)
-            for j in range(n - 1):
-                p, q = x + c * j / n, x + c * (j + 1) / n
-                if p >= self.x and q <= self.right:
-                    Quad(points=[p, self.y, q, self.y, q, fy(ts[j + 1]), p, fy(ts[j])])
-            if x >= self.x:
-                Color(*G.FONDO)
-                Rectangle(pos=(x, self.y), size=(dp(1.5), self.height))
-            if x + c * .1 < self.x or x + c * .9 > self.right:
-                continue
+            if i:
+                Color(1, 1, 1, .45)
+                Rectangle(pos=(x, base + dp(4)), size=(1, dp(62)))
             m = x + c / 2
-            w.texto(f"{DIA[d.weekday()]} {d.day}", m, self.top - dp(12), ax=.5, tam=12, color=G.TINTA, bold=d == self.sel)
-            w.texto(md_icons[ic], m, self.top - dp(36), ax=.5, tam=24, color=col, fuente="Icons")
-            w.texto(f"{fmt(tn)}°", m - dp(5), self.top - dp(60), ax=1, tam=12, color=G.SUAVE)
-            w.texto(f"{fmt(tx)}°", m, self.top - dp(60), tam=15, color=G.TINTA, bold=True)
-            pie = f"{fmt(pp, 1)} mm" if pp >= .2 else self.extra.get(d, "")
-            w.texto(pie, m, self.top - dp(78), ax=.5, tam=11, color=G.TINTA)
+            w.texto(DIA[d.weekday()], m, self.top - dp(14), ax=.5, tam=11.5, color=G.FONDO)
+            dibujar_cielo(w, ci, m, self.top - dp(35), dp(11), oscuro=True)
+            tx_, tn_ = f"{fmt(tx)}°", f"{fmt(tn)}° / "
+            wa, wb = G.textura(tn_, 11).width, G.textura(tx_, 13, True).width
+            w.texto(tn_, m - (wa + wb) / 2, self.top - dp(60), tam=11, color=G.FONDO)
+            w.texto(tx_, m - (wa + wb) / 2 + wa, self.top - dp(60), tam=13, color=G.FONDO, bold=True)
+        # indicador de avance
+        X, W, y = self.x + dp(10), self.width - dp(20), self.y + dp(5)
+        Color(*hx("#efefef"))
+        RoundedRectangle(pos=(X, y), size=(W, dp(8)), radius=[dp(4)])
+        a, b = self.visto
+        Color(*G.PRIMARIO)
+        Line(rounded_rectangle=(X + a * W, y, max(dp(20), (b - a) * W), dp(8), dp(4)), width=dp(1.4))
