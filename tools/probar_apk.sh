@@ -8,12 +8,25 @@ adb shell settings put global hide_error_dialogs 1  # avisos del emulador que ta
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 
+cerrar_avisos() {  # el emulador recién encendido a veces muestra "Pixel Launcher no responde" sobre la app
+  local b
+  adb shell uiautomator dump /sdcard/v.xml >/dev/null 2>&1 || return 0
+  b=$(adb shell cat /sdcard/v.xml | tr '>' '\n' | grep -E 'text="(Wait|Esperar)"' | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '[0-9]+')
+  if [ -n "$b" ]; then
+    set -- $b
+    echo "AVISO DEL SISTEMA cerrado"
+    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 2
+  fi
+}
+
 foto() {  # guarda la captura y la deja en el registro como base64 reducido
+  cerrar_avisos
   adb exec-out screencap -p > "prueba/$1.png"
   python3 -c "import sys; from PIL import Image; i = Image.open(sys.argv[1] + '.png').convert('RGB'); i.thumbnail((360, 800)); i.save(sys.argv[1] + '.jpg', quality=60)" "prueba/$1"
   echo "FOTO $1 $(base64 -w0 "prueba/$1.jpg")"
 }
 tocar() {  # coordenadas en milésimas de la pantalla
+  cerrar_avisos
   read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /' | tr -d '\r')
   adb shell input tap $((W * $1 / 1000)) $((H * $2 / 1000)); sleep "$3"
 }
@@ -34,6 +47,7 @@ grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-
 
 # Golpeteo: cambia de pestaña muchas veces, a ritmo de dedo rápido, y mira si el proceso cambia o muere
 estres() {
+  cerrar_avisos
   local antes despues; antes=$(adb shell pidof "$PKG" | tr -d '\r')
   adb shell "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do for x in 30 50 70 90 10 70 30 90 50 10; do input swipe \$(( $W * x / 100 )) $((H * 94 / 100)) \$(( $W * x / 100 + 6 )) $((H * 94 / 100)) 90; done; done" 2>/dev/null
   sleep 6; despues=$(adb shell pidof "$PKG" | tr -d '\r')
