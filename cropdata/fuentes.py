@@ -1,12 +1,13 @@
 """Acceso a Open-Meteo: buscador, clima histórico (ERA5) y pronóstico por modelo."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from math import asin, cos, pi, radians, sin, sqrt
 
 import requests
 
 from . import indicadores as I
 
 MODELOS = {  # clave Open-Meteo: (nombre, centro)
-    "ecmwf_ifs025": ("ECMWF IFS", "Centro Europeo"),
+    "ecmwf_ifs025": ("ECMWF", "Centro Europeo, modelo IFS"),
     "icon_seamless": ("ICON", "DWD, Alemania"),
     "gfs_seamless": ("GFS", "NOAA, Estados Unidos"),
     "gem_seamless": ("GEM", "Servicio canadiense"),
@@ -64,28 +65,85 @@ def clima(lat, lon, hoy=None):
     d = _get("archive-api", "archive", latitude=lat, longitude=lon, timezone=HUSO, models="era5_seamless",
              start_date=date(I.temporada_de(fin) - 5, I.MES_INICIO, 1).isoformat(), end_date=fin.isoformat(),
              hourly=",".join(VARS.values()), wind_speed_unit="ms")
-    return {"alt": d["elevation"], "dias": a_dias(d["hourly"], lat, d["elevation"])}
+    return {"alt": d["elevation"], "celda": [d["latitude"], d["longitude"]], "dias": a_dias(d["hourly"], lat, d["elevation"])}
+
+
+# clave corta: variable horaria del pronóstico
+HORARIAS = {"t": "temperature_2m", "st": "apparent_temperature", "hr": "relative_humidity_2m", "pp": "precipitation",
+            "nu": "cloud_cover", "vv": "wind_speed_10m", "ra": "wind_gusts_10m", "dv": "wind_direction_10m"}
 
 
 def pronostico(lat, lon):
-    """{modelo: días}; incluye los 7 días previos para empalmar con ERA5."""
-    d = _get("api", "forecast", latitude=lat, longitude=lon, timezone=HUSO, past_days=7, forecast_days=16,
-             hourly=f"{VARS['t']},{VARS['pp']}", models=",".join(MODELOS))
-    return leer_pronostico(d, lat)
+    """Todos los modelos, hora a hora y en hora local; incluye los 7 días previos para empalmar con ERA5."""
+    d = _get("api", "forecast", latitude=lat, longitude=lon, timezone="auto", past_days=7, forecast_days=16,
+             hourly=",".join(HORARIAS.values()), models=",".join(MODELOS))
+    return resumir_respuesta(d)
 
 
-def leer_pronostico(d, lat=None):
-    """Solo exige temperatura y lluvia: varios modelos no entregan radiación o la cortan antes."""
-    h, out = d["hourly"], {}
-    for m in MODELOS:
-        t, pp = h.get(f"{VARS['t']}_{m}"), h.get(f"{VARS['pp']}_{m}")
-        if not t or not pp:
-            continue
+def resumir_respuesta(d, ahora=None):
+    h = d["hourly"]
+    m = {k: {c: [None if x is None else round(x, 1) for x in h.get(f"{v}_{k}") or []] for c, v in HORARIAS.items()}
+         for k in MODELOS}
+    m = {k: v for k, v in m.items() if any(x is not None for x in v["t"]) and any(x is not None for x in v["pp"])}
+    return {"emitido": (ahora or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M"),
+            "desfase": d.get("utc_offset_seconds", 0), "inicio": h["time"][0], "modelos": m}
+
+
+def hora_local(pron):
+    """Hora actual en el lugar del pronóstico, sin zona."""
+    return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=pron["desfase"])
+
+
+def dias_pronostico(pron):
+    """{modelo: [resumen diario]} con los días completos."""
+    ini, out = date.fromisoformat(pron["inicio"][:10]), {}
+    for k, m in pron["modelos"].items():
         dias = []
-        for i in range(0, len(h["time"]) - 23, 24):
-            a, b = t[i:i + 24], pp[i:i + 24]
+        for i in range(0, len(m["t"]) - 23, 24):
+            a, b = m["t"][i:i + 24], m["pp"][i:i + 24]
             if None not in a and None not in b:
-                dias.append({"f": h["time"][i][:10], "tn": min(a), "tx": max(a), "pp": sum(b), "h": [round(x * 10) for x in a]})
+                dias.append({"f": (ini + timedelta(i // 24)).isoformat(), "tn": min(a), "tx": max(a), "pp": sum(b),
+                             "h": [round(x * 10) for x in a]})
         if dias:
-            out[m] = dias
+            out[k] = dias
     return out
+
+
+def horas_pronostico(pron, modelo, lat, lon, paso=1):
+    """Lista de tramos desde hoy a las 00 h: valores al inicio del tramo; lluvia sumada y racha máxima en él."""
+    m = pron["modelos"].get(modelo)
+    if not m:
+        return []
+    ini = datetime.fromisoformat(pron["inicio"])
+    hoy = hora_local(pron).replace(hour=0, minute=0, second=0, microsecond=0)
+    out = []
+    for i in range(max(0, int((hoy - ini).total_seconds() // 3600)), len(m["t"]), paso):
+        if m["t"][i] is None:
+            break
+        tramo = lambda c: [x for x in m[c][i:i + paso] if x is not None]
+        v = {c: (m[c][i] if i < len(m[c]) else None) for c in HORARIAS}
+        v["pp"] = sum(tramo("pp")) if tramo("pp") else None
+        v["ra"] = max(tramo("ra"), default=None)
+        v["hora"] = ini + timedelta(hours=i)
+        v["dia"] = es_dia(lat, lon, v["hora"] - timedelta(seconds=pron["desfase"]))
+        v["dpv"] = None if v["hr"] is None else I.es(v["t"]) * (1 - v["hr"] / 100)
+        out.append(v)
+    return out
+
+
+def es_dia(lat, lon, utc):
+    n = utc.timetuple().tm_yday
+    dec = 0.409 * sin(2 * pi * n / 365 - 1.39)
+    ang = radians(15 * (utc.hour + utc.minute / 60 - 12) + lon)
+    return sin(radians(lat)) * sin(dec) + cos(radians(lat)) * cos(dec) * cos(ang) > -0.01
+
+
+def distancia(a, b, c, d):
+    """Kilómetros entre (a, b) y (c, d)."""
+    x = sin(radians(c - a) / 2) ** 2 + cos(radians(a)) * cos(radians(c)) * sin(radians(d - b) / 2) ** 2
+    return 12742 * asin(sqrt(x))
+
+
+def estaciones_cercanas(estaciones, lat, lon, n=2, tope=250):
+    l = sorted((distancia(lat, lon, e["lat"], e["lon"]), e["nombre"], e) for e in estaciones)
+    return [(km, e) for km, _, e in l if km <= tope][:n]

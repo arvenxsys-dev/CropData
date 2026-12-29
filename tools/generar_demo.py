@@ -2,7 +2,7 @@
 
 Uso: python tools/generar_demo.py clima | pronostico | ndvi ARCHIVO.npz...
 """
-import json, sys, time
+import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cropdata import fuentes as F
@@ -22,51 +22,7 @@ def clima():
 
 
 def pronostico():
-    """Lee ECMWF y GFS del bucket público de Open-Meteo y arma una respuesta con el formato de la API."""
-    import fsspec, numpy as np, omfiles
-    from datetime import datetime, timedelta
-    fs = fsspec.filesystem("s3", anon=True)
-    leer = lambda p: omfiles.OmFileReader.from_fsspec(fs, "openmeteo/data/" + p)
-    hoy = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    t0 = int((hoy - timedelta(7) - datetime(1970, 1, 1)).total_seconds() // 3600) + 4  # 00 h local
-    H = 23 * 24
-    alt = json.loads((DATA / "malalhue.json").read_text())["alt"]
-    horas = {"time": [(datetime(1970, 1, 1) + timedelta(hours=t0 - 4 + i)).strftime("%Y-%m-%dT%H:00") for i in range(H)]}
-    confs = {"ecmwf_ifs025": ("ecmwf_ifs025", 3, 104, round((LAT + 90) / .25), round((LON + 180) / .25)),
-             "gfs_seamless": ("ncep_gfs013", 1, 481, round((LAT + 89.912125) / (179.82425 / 1535)), round((LON + 180) / .1171875))}
-    for m, (dom, paso, bloque, i, j) in confs.items():
-        def serie(v):
-            n0, n1 = t0 // (paso * bloque), (t0 + H + paso) // (paso * bloque)
-            xs, ys = [], []
-            for c in range(n0, n1 + 1):
-                try:
-                    r = leer(f"{dom}/{v}/chunk_{c}.om")
-                except FileNotFoundError:
-                    continue
-                a = r[i, j, :] if len(r.shape) == 3 else r[i * 3072 + j, :]
-                ys.append(a); xs.append((np.arange(bloque) + c * bloque) * paso)
-            x, y = np.concatenate(xs), np.concatenate(ys).astype(float)
-            k = np.isfinite(y)
-            return x[k], y[k]
-        z = leer(f"{dom}/static/HSURF.om")[i, j]
-        q = np.arange(H) + t0
-        def interp(v):
-            x, y = serie(v)
-            return np.interp(q, x, y, left=np.nan, right=np.nan)
-        def previo(v):  # valor acumulado o medio de las 'paso' horas anteriores
-            x, y = serie(v)
-            k = np.searchsorted(x, q)
-            return np.where(k < len(x), y[np.minimum(k, len(x) - 1)], np.nan)
-        t = interp("temperature_2m") + .0065 * (z - alt)
-        hr = np.clip(interp("relative_humidity_2m"), 1, 100)
-        g = np.log(hr / 100) + 17.27 * t / (237.3 + t)
-        cols = {"temperature_2m": t, "dew_point_2m": 237.3 * g / (17.27 - g), "precipitation": previo("precipitation") / paso,
-                "shortwave_radiation": previo("shortwave_radiation"),
-                "wind_speed_10m": np.hypot(interp("wind_u_component_10m"), interp("wind_v_component_10m"))}
-        for k, a in cols.items():
-            horas[f"{k}_{m}"] = [None if not np.isfinite(x) else round(float(x), 2) for x in a]
-        print(m, "celda", z, "m;", np.isfinite(t).sum(), "h")
-    guardar("pronostico.json", {"emitido": hoy.date().isoformat(), "elevation": alt, "hourly": horas})
+    guardar("pronostico.json", F.pronostico(LAT, LON))
 
 
 def ndvi(archivos):

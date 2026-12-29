@@ -3,12 +3,12 @@ import json
 import sys
 import threading
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 import cropdata
 from cropdata import fuentes, indicadores as I
-from cropdata.cultivos import CULTIVOS, cultivo
+from cropdata.cultivos import CULTIVOS, VARIEDADES, cultivo
 from cropdata.modelo import PROM, Modelo, fmt, pearson
 
 DATA = Path(cropdata.__file__).parent / "data"
@@ -53,7 +53,8 @@ class DatosDemo(unittest.TestCase):
         self.assertEqual(m.completas, [2021, 2022, 2023, 2024, 2025])
         self.assertTrue(m.en_curso(2026))
         for a in m.completas:
-            self.assertAlmostEqual(sum(m.mensual(a, "pp")), sum(d["pp"] for d in m.dias[a]), 3)
+            self.assertEqual(len(m.diaria(a, "pp")), len(m.dias[a]))
+        self.assertEqual(len(m.diaria(PROM, "tm")), 365)
         self.assertAlmostEqual(m.indicadores(PROM)["lluvia_cosecha"],
                                sum(m.indicadores(a)["lluvia_cosecha"] for a in m.completas) / 5)
 
@@ -81,20 +82,47 @@ class DatosDemo(unittest.TestCase):
                 for b in (PROM, *m.anios):
                     m.adelanto(a, b), m.comparar(a, b)
 
-    def test_pronostico(self):
-        d = json.loads((DATA / "pronostico.json").read_text())
-        p = fuentes.leer_pronostico(d, -39.5)
-        self.assertEqual(set(p), {"ecmwf_ifs025", "gfs_seamless"})
-        self.assertTrue(all(len(x["h"]) == 24 for v in p.values() for x in v))
+    def test_variedades(self):
+        for k, l in VARIEDADES.items():
+            for v in l:
+                c = cultivo(k, v[0])
+                self.assertEqual((c["variedad"], c["tb"] is not None), (v[0], True))
+                if v[1] is None:  # sin base propia: hereda la de la especie y lo declara
+                    self.assertEqual(c["tb"], CULTIVOS[k][1])
+                    self.assertIn("usa la de la especie", c["nota"])
+        c = cultivo("frambuesa", "Mía", [{"nombre": "Mía", "tb": 5.5, "tu": None, "ref": [1, 10]}], {"tb": 6.5})
+        self.assertEqual((c["tb"], c["tu"], c["ref"], c["ajustado"]), (6.5, None, (1, 10), True))
+        self.assertEqual(cultivo("frambuesa", "No existe")["variedad"], "")
 
-    def test_pronostico_sin_radiacion_y_corto(self):
+    def test_pronostico(self):
+        p = json.loads((DATA / "pronostico.json").read_text())
+        self.assertEqual(set(p["modelos"]), set(fuentes.MODELOS))
+        d = fuentes.dias_pronostico(p)
+        self.assertTrue(all(len(x["h"]) == 24 for v in d.values() for x in v))
+        ini = datetime.fromisoformat(p["inicio"]) + timedelta(days=7)
+        with mock.patch.object(fuentes, "hora_local", return_value=ini + timedelta(hours=15)):
+            h1 = fuentes.horas_pronostico(p, "ecmwf_ifs025", -39.5, -72.5, 1)
+            h3 = fuentes.horas_pronostico(p, "ecmwf_ifs025", -39.5, -72.5, 3)
+        self.assertEqual((h1[0]["hora"], h3[1]["hora"]), (ini, ini + timedelta(hours=3)))
+        self.assertAlmostEqual(sum(h["pp"] for h in h1[:72]), sum(h["pp"] for h in h3[:24]), 6)
+        self.assertEqual(h3[0]["ra"], max(h["ra"] for h in h1[:3]))
+        self.assertEqual([h["dia"] for h in h1[:24]].count(True), 15)  # 28-dic en Malalhue: 15 h de luz
+
+    def test_pronostico_sin_rachas_y_corto(self):
         n = 72
         h = {"time": [f"2026-12-{28 + i // 24}T{i % 24:02d}:00" for i in range(n)]}
         h["temperature_2m_jma_seamless"] = [10.0] * 48 + [None] * 24
         h["precipitation_jma_seamless"] = [0.5] * n
-        h["shortwave_radiation_jma_seamless"] = [None] * n
-        p = fuentes.leer_pronostico({"hourly": h})
-        self.assertEqual([(d["f"], d["pp"]) for d in p["jma_seamless"]], [("2026-12-28", 12), ("2026-12-29", 12)])
+        h["wind_gusts_10m_jma_seamless"] = [None] * n
+        p = fuentes.resumir_respuesta({"hourly": h, "utc_offset_seconds": -10800})
+        self.assertEqual([(d["f"], d["pp"]) for d in fuentes.dias_pronostico(p)["jma_seamless"]], [("2026-12-28", 12), ("2026-12-29", 12)])
+
+    def test_estaciones(self):
+        e = json.loads((DATA / "estaciones.json").read_text(encoding="utf-8"))["estaciones"]
+        c = fuentes.estaciones_cercanas(e, -39.542, -72.509)
+        self.assertEqual([x["nombre"] for _, x in c], ["Pichoy", "Temuco"])
+        self.assertAlmostEqual(c[0][0], 51, delta=2)
+        self.assertEqual(fuentes.estaciones_cercanas(e, 40, 0), [])
 
     def test_error_de_cupo(self):
         r = mock.Mock(status_code=429, json=lambda: {"error": True, "reason": "Daily API request limit exceeded."})

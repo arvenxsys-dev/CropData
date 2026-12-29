@@ -22,10 +22,8 @@ class FboVigilado(kivy.graphics.Fbo):
 kivy.graphics.Fbo = FboVigilado
 from kivy.clock import Clock
 from kivy.core.window import Window
-from cropdata import fuentes
 from cropdata.cultivos import CULTIVOS
 from cropdata.modelo import PROM
-from cropdata.ui import graficos as G
 from cropdata.ui.app import VARIABLES, CropDataApp
 
 from kivy.input.motionevent import MotionEvent
@@ -43,6 +41,7 @@ class Toque(MotionEvent):
         EventLoop.post_dispatch_input("begin", self); EventLoop.post_dispatch_input("end", self)
 
 
+CropDataApp.actualizar_pron = CropDataApp.actualizar_clima = lambda self: None  # sin red
 app, fallas, modo = CropDataApp(), {}, sys.argv[1]
 random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 

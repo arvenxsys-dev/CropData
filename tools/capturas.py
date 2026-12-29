@@ -10,6 +10,7 @@ from kivy.core.window import Window
 from cropdata.ui.app import CropDataApp
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 app = CropDataApp()
+CropDataApp.actualizar_pron = CropDataApp.actualizar_clima = lambda self: None  # capturas con los datos incluidos
 
 
 def ver(v, y=1, **at):
@@ -32,13 +33,20 @@ def cerrar():
             w.dismiss(animation=False)
 
 
-PASOS = [("resumen", ver("Resumen"), .6), ("comparar", ver("Resumen", contra=2023), .6),
-         ("curso", ver("Resumen", contra="prom", sel=2026), .6),
-         ("gdd", ver("Clima", var="gdd", sel=2025), .6), ("gdd2", ver("Clima", 0), .6), ("lluvia", ver("Clima", var="pp"), .6),
-         ("vpd", ver("Clima", var="vpd"), .6), ("pron", ver("Pronóstico"), .6), ("pron2", ver("Pronóstico", 0), .6),
-         ("ndvi", ver("NDVI"), .6), ("cosecha", ver("Cosecha"), .6),
-         ("cultivos", lambda: app.abrir_cultivos(), .6), ("modelos", lambda: (cerrar(), app.abrir_modelos()), .6),
-         ("temas", lambda: (cerrar(), app.abrir_temas()), .6),
+def desplazar(d, y=None):
+    """Zoom y posición del gráfico visible."""
+    g = next(w for w in app.sm.current_screen.walk() if type(w).__name__ == "GraficoTiempo")
+    g.zoom(d, y); g.tocar((y - g.rango[0]) * g.ppd(), 0)
+
+
+PASOS = [("resumen", ver("Resumen", contra=2023), .6), ("resumen2", ver("Resumen", .45), .6), ("gdd", ver("Clima", var="gdd"), .6),
+         ("mes", lambda: desplazar(31, 215), .6), ("semana", lambda: desplazar(8, 215), .6), ("umbral", ver("Clima", 0), .6),
+         ("lluvia", ver("Clima", var="pp", zoom=(999, None, 320)), .6), ("suelo", ver("Clima", var="hs"), .6),
+         ("pron", ver("Pronóstico"), .8), ("pron1", ver("Pronóstico", paso=1), .8), ("pron2", ver("Pronóstico", 0), .6),
+         ("ndvi", ver("NDVI", 0), .6), ("cosecha", ver("Cosecha"), .6),
+         ("cultivos", lambda: app.abrir_cultivos(), .6), ("variedades", lambda: (cerrar(), app.abrir_variedades()), .6),
+         ("propia", lambda: (cerrar(), app.abrir_propia()), .6), ("origen", lambda: (cerrar(), app.abrir_origen()), .6),
+         ("modelos", lambda: (cerrar(), app.abrir_modelos()), .6), ("temas", lambda: (cerrar(), app.abrir_temas()), .6),
          ("mapa", lambda: (cerrar(), app.abrir_mapa()), 4), ("buscador", buscar, 3),
          ("sector", lambda: (app.ir_a(app.hallados[0]) if app.hallados else None, app.poner_capa("Satélite")), 4)]
 

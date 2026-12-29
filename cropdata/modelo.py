@@ -143,17 +143,17 @@ class Modelo:
         p = [f"{INFO[k][0]} {fmt(v, INFO[k][2])} {INFO[k][1]} (contra {fmt(r, INFO[k][2])})" for k, v, r, _ in c]
         return "Lo más distinto: " + "; ".join(p) + "."
 
-    def mensual(self, s, var):
-        """12 valores mayo-abril; suma para lluvia y media para el resto. None si el mes está incompleto."""
-        if s == PROM:
-            l = [self.mensual(a, var) for a in self.completas]
-            return [None if None in z else sum(z) / len(z) for z in zip(*l)]
-        out = []
-        for i in range(12):
-            m = f"{(i + 4) % 12 + 1:02d}"
-            v = [d[var] for d in self.dias[s] if d["f"][5:7] == m and var in d]
-            out.append((sum(v) if var == "pp" else sum(v) / len(v)) if len(v) >= 28 else None)
-        return out
+    def diaria(self, s, var):
+        """[(día de temporada, valor)] día a día; en PROM, media de las cinco temporadas suavizada a 7 días."""
+        if var == "gdd":
+            return self.ac[s]
+        if s != PROM:
+            return [(i, d[var]) for i, d in enumerate(self.dias[s]) if var in d]
+        k = PROM, var
+        if k not in self._ind:
+            z = [sum(d[var] for d in f) / len(f) for f in zip(*(self.dias[a][:365] for a in self.completas))]
+            self._ind[k] = [(i, sum(z[max(0, i - 3):i + 4]) / len(z[max(0, i - 3):i + 4])) for i in range(len(z))]
+        return self._ind[k]
 
     # --- pronóstico -------------------------------------------------------
     def proyectar(self, pron):
