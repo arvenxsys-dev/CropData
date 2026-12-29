@@ -31,8 +31,9 @@ def _get(host, ruta, **p):
         d = r.json()
     except (requests.RequestException, ValueError) as e:
         raise ErrorFuente("Sin conexión con Open-Meteo.") from e
-    if r.status_code != 200 or d.get("error"):
-        razon = str(d.get("reason", ""))
+    e = d if isinstance(d, dict) else {}  # con varios puntos, Open-Meteo responde una lista
+    if r.status_code != 200 or e.get("error"):
+        razon = str(e.get("reason", ""))
         raise ErrorFuente("Se agotó el cupo gratuito de consultas. Intenta más tarde." if "limit" in razon.lower()
                           else f"Open-Meteo respondió: {razon or r.status_code}")
     return d

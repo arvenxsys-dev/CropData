@@ -124,6 +124,19 @@ class DatosDemo(unittest.TestCase):
         self.assertAlmostEqual(c[0][0], 51, delta=2)
         self.assertEqual(fuentes.estaciones_cercanas(e, 40, 0), [])
 
+    def test_grilla_responde_lista(self):
+        d = json.loads((DATA / "grilla.json").read_text())
+        n = fuentes.GRILLA_N
+        filas = [{"latitude": 0, "longitude": 0, "utc_offset_seconds": -10800,
+                  "hourly": {"time": ["2026-12-28T00:00", "2026-12-28T01:00"],
+                             **{v: [d["horas"][c][h][i][j] for h in (0, 1)] for c, v in fuentes.CAPAS_GRILLA.items()}}}
+                 for i in range(n) for j in range(n)]
+        r = mock.Mock(status_code=200, json=lambda: filas)
+        with mock.patch.object(fuentes.requests, "get", return_value=r):
+            g = fuentes.grilla(-39.542, -72.509, "ecmwf_ifs025")
+        self.assertEqual(g["horas"]["t"][:2], d["horas"]["t"][:2])
+        self.assertEqual((g["lats"][0], g["lons"][-1]), (d["lats"][0], d["lons"][-1]))
+
     def test_error_de_cupo(self):
         r = mock.Mock(status_code=429, json=lambda: {"error": True, "reason": "Daily API request limit exceeded."})
         with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):

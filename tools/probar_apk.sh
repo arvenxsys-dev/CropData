@@ -41,8 +41,9 @@ tocar 500 935 30; foto analisis  # "Analizar este lugar": baja clima y pronósti
 tocar 500 940 5; foto pronostico2
 adb shell input swipe 950 1800 450 1800 300; sleep 3; foto horas  # deslizar las horas
 tocar 700 888 3; foto modelos  # despliega las opciones de la barra
-tocar 950 610 3; foto mapa_clima  # la X cierra el detalle: mapa del tiempo con partículas
-tocar 950 200 3; foto capa_temp   # capa de temperatura
+tocar 700 888 2                   # vuelve a plegar las opciones
+tocar 930 503 4; foto mapa_clima  # la X cierra el detalle: mapa del tiempo con partículas
+tocar 930 200 3; foto capa_temp   # capa de temperatura
 grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-9.]+" | tail -1); echo "PUNTO CONSULTADO $grep_punto"
 
 # Golpeteo: cambia de pestaña muchas veces, a ritmo de dedo rápido, y mira si el proceso cambia o muere
