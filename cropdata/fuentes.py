@@ -131,6 +131,40 @@ def horas_pronostico(pron, modelo, lat, lon, paso=1):
     return out
 
 
+# Grilla para el mapa: 9 × 9 puntos alrededor del lugar, como hace Windy con sus capas
+GRILLA_N, GRILLA_DLAT, GRILLA_DLON = 9, .3, .4
+CAPAS_GRILLA = {"t": "temperature_2m", "vv": "wind_speed_10m", "dv": "wind_direction_10m", "pp": "precipitation", "nu": "cloud_cover"}
+
+
+def grilla(lat, lon, modelo):
+    """Pronóstico de un modelo en una grilla regular, para pintar capas en el mapa.
+
+    Devuelve {modelo, inicio, desfase, lats (sur a norte), lons (oeste a este), horas: {var: [[fila][col]] por hora}}.
+    """
+    k, h = GRILLA_N, GRILLA_N // 2
+    lats = [round(lat + (i - h) * GRILLA_DLAT, 3) for i in range(k)]
+    lons = [round(lon + (j - h) * GRILLA_DLON, 3) for j in range(k)]
+    d = _get("api", "forecast", latitude=",".join(str(a) for a in lats for _ in lons),
+             longitude=",".join(str(b) for _ in lats for b in lons), timezone="auto", forecast_days=7,
+             hourly=",".join(CAPAS_GRILLA.values()), models=modelo)
+    return armar_grilla(d, lats, lons, modelo)
+
+
+def armar_grilla(d, lats, lons, modelo):
+    k = len(lons)
+    n = len(d[0]["hourly"]["time"])
+    horas = {}
+    for c, v in CAPAS_GRILLA.items():
+        col = [p["hourly"][v] for p in d]
+        horas[c] = [[[None if col[i * k + j][t] is None else round(col[i * k + j][t], 1) for j in range(k)]
+                     for i in range(len(lats))] for t in range(n)]
+    ok = [t for t in range(n) if all(x is not None for f in horas["vv"][t] for x in f)]
+    n = ok[-1] + 1 if ok else 0
+    return {"modelo": modelo, "inicio": d[0]["hourly"]["time"][0], "desfase": d[0].get("utc_offset_seconds", 0),
+            "emitido": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M"), "lats": lats, "lons": lons,
+            "horas": {c: v[:n] for c, v in horas.items()}}
+
+
 def es_dia(lat, lon, utc):
     n = utc.timetuple().tm_yday
     dec = 0.409 * sin(2 * pi * n / 365 - 1.39)

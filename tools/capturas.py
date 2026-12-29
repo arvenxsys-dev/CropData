@@ -44,7 +44,7 @@ def desplazar(d, y=None):
 PASOS = [("resumen", ver("Resumen", contra=2023, modo_tabla="basico"), .6), ("resumen2", ver("Resumen", .45), .6), ("gdd", ver("Clima", var="gdd"), .6),
          ("mes", lambda: desplazar(31, 215), .6), ("semana", lambda: desplazar(8, 215), .6), ("umbral", ver("Clima", 0), .6),
          ("lluvia", ver("Clima", var="pp", zoom=(999, None, 320)), .6), ("suelo", ver("Clima", var="hs"), .6),
-         ("pron", ver("Pronóstico"), 4), ("panel", ver("Pronóstico", panel=True), 1), ("pron1", ver("Pronóstico", panel=False, paso=1), 1),
+         ("pron", ver("Pronóstico"), 5), ("mapa_clima", lambda: app.mostrar_detalle(False), 5), ("temp", lambda: app.elegir_capa("t"), 2), ("lluvia_mapa", lambda: (app.elegir_capa("pp"), app.mover_hora(40), app.linea.poner(40)), 2), ("nubes", lambda: (app.elegir_capa("nu"), app.mostrar_detalle(True)), 3), ("panel", ver("Pronóstico", panel=True, capa_mapa="vv"), 1), ("pron1", ver("Pronóstico", panel=False, paso=1), 1),
          ("agro", ver("Pronóstico", paso=3, modo_tabla="agro"), 1), ("comparar", ver("Pronóstico", modo_tabla="comparar"), 1),
          ("ndvi", ver("NDVI", 0), .6), ("cosecha", ver("Cosecha"), .6),
          ("cultivos", lambda: app.abrir_cultivos(), .6), ("variedades", lambda: (cerrar(), app.abrir_variedades()), .6),

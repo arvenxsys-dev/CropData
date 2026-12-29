@@ -28,6 +28,7 @@ from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
+from .clima_mapa import CAPAS as CAPAS_CLIMA, CapaClima, Leyenda, LineaTiempo, Rotulos, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -210,6 +211,8 @@ class CropDataApp(MDApp):
         self.ajustes = {k: v if isinstance(v, dict) else {"tb": v} for k, v in
                         (self.guardado.get("ajustes") or self.guardado.get("bases") or {}).items()}
         self.ver_prom, self.ver_otras = self.guardado.get("ver", [True, False])
+        self.capa_mapa, self.particulas = self.guardado.get("capa", "vv"), self.guardado.get("particulas", True)
+        self.detalle, self.grilla, self.hora_mapa, self.intento_grilla = True, None, None, None
         self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
         self.var, self.resp, self.modelo_pron, self.capa = "gdd", "inicio", "ecmwf_ifs025", "Mapa"
@@ -302,6 +305,8 @@ class CropDataApp(MDApp):
         c = self.cultivo()
         self.m = Modelo(lugar["dias"], c["tb"], c["tu"], c["ref"])
         self.sel, self.contra = self.m.completas[-1], PROM
+        self.grilla = None
+        self.refrescar_grilla()
         self.guardar_estado()
         self.pintar()
 
@@ -371,7 +376,7 @@ class CropDataApp(MDApp):
     def guardar_estado(self):
         self.escribir("estado.json", {
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
-            "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla,
+            "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla, "capa": self.capa_mapa, "particulas": self.particulas,
             "lugar": self.archivo("lugar", self.lugar)})
 
     def elegir_tema(self, t):
@@ -396,6 +401,8 @@ class CropDataApp(MDApp):
         self.pintar_cabecera()
         if nombre == "Pronóstico":
             self.refrescar_pron()
+            self.refrescar_grilla()
+        self.capa.animar(nombre == "Pronóstico")
         if self.pintado.get(nombre) != self.cambio:
             self.pintar_vista()
 
@@ -888,21 +895,39 @@ class CropDataApp(MDApp):
         arriba.add_widget(ic("heart-outline", self.abrir_guardados))
         self.mapa_p = Mapa(self.marcar_en_pronostico, lat=self.demo["lat"], lon=self.demo["lon"], zoom=10,
                            cache_dir=str(self.dir / "mapas"), size_hint=(1, 1))
-        self.mapa_p.map_source = self.mapa.map_source
+        fuente = lambda serv, ext: MapSource(url=ESRI % serv, cache_key="esri_" + serv.split("/")[-1].lower(), image_ext=ext,
+                                             max_zoom=16, cache_dir=str(self.dir / "mapas"), attribution="")
+        self.mapa_p.map_source = fuente("Canvas/World_Dark_Gray_Base", "jpg")
+        self.mapa_p.background_color = (.16, .16, .17, 1)
+        self.capa = CapaClima()
+        self.mapa_p.add_layer(self.capa)
         self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
         self.mapa_p.add_marker(self.pin_p)
-        self.insignia = MDBoxLayout(orientation="vertical", size_hint=(None, None), size=(dp(54), dp(46)),
-                                    pos_hint={"x": .03, "y": .06})
+        self.rotulos = Rotulos(self.mapa_p, fuente("Canvas/World_Dark_Gray_Reference", "png"), size_hint=(1, 1),
+                               cache_dir=str(self.dir / "mapas"))
+        self.capas_btn = MDBoxLayout(orientation="vertical", size_hint=(None, None), width=dp(52), adaptive_height=True,
+                                     spacing=dp(6), pos_hint={"right": .98, "top": .97})
+        self.ley_mapa = Leyenda(pos_hint={"center_x": .5, "y": .015})
+        self.linea = None
+        self.cerrar_det = Boton(size_hint=(None, None), size=(dp(34), dp(34)), radius=[dp(17)] * 4, md_bg_color=G.hx("#c62828"),
+                                padding=(dp(5), 0), pos_hint={"right": .98, "y": .02})
+        self.cerrar_det.add_widget(self._icono_plano("close", None, 22))
+        self.cerrar_det.bind(on_release=lambda *_: self.mostrar_detalle(False))
+        self.insignia = Boton(orientation="vertical", size_hint=(None, None), size=(dp(54), dp(46)),
+                              pos_hint={"x": .03, "y": .06})
+        self.insignia.bind(on_release=lambda *_: self.mostrar_detalle(True))
         self.pildora = Boton(size_hint=(None, None), size=(dp(210), dp(34)), radius=[dp(17)] * 4, pos_hint={"center_x": .55, "y": .07})
         self.pildora_txt = MDLabel(text="", halign="center", bold=True, theme_font_size="Custom", font_size="13sp",
                                    theme_text_color="Custom", text_color=G.FONDO)
         self.pildora.add_widget(self.pildora_txt)
-        self.pildora.bind(on_release=lambda *_: self.pendiente and self.analizar())
+        self.pildora.bind(on_release=lambda *_: (self.analizar(), setattr(self, "detalle", True)) if self.pendiente else None)
         self.pendiente = False
         self.zona_mapa = RelativeLayout()  # MapView solo dibuja bien si su origen es (0, 0)
         self.mapa_p.bind(size=lambda m, _: Clock.schedule_once(lambda *_: (m.center_on(*self.centro_mapa), m.trigger_update(True)), 0))
-        self.zona_mapa.add_widget(self.mapa_p)
-        self.zona_mapa.add_widget(self.insignia)
+        credito = MDLabel(text="Mapas © Esri. Pronóstico: Open-Meteo", theme_font_size="Custom", font_size="9sp", theme_text_color="Custom",
+                          text_color=(1, 1, 1, .7), adaptive_size=True, pos_hint={"x": .02, "top": .99})
+        for w in (self.mapa_p, self.rotulos, self.capas_btn, self.insignia, credito):
+            self.zona_mapa.add_widget(w)
         self.pron_abajo = MDBoxLayout(orientation="vertical", adaptive_height=True)
         for w in (arriba, self.zona_mapa, self.pron_abajo):
             self.cont["Pronóstico"].add_widget(w)
@@ -934,7 +959,8 @@ class CropDataApp(MDApp):
         self.pildora_txt.text = t
         self.pildora.md_bg_color = G.PRIMARIO
         self.pildora.width = min(dp(330), dp(40 + 7.4 * len(t)))
-        self.mapa_p.paneles = [self.insignia] + ([self.pildora] if t else [])
+        self.mapa_p.paneles = [self.insignia, self.capas_btn, self.ley_mapa, self.cerrar_det] + ([self.pildora] if t else []) + \
+            ([self.linea] if self.linea else [])
         if self.pildora.parent:
             self.zona_mapa.remove_widget(self.pildora)
         if t:
@@ -957,7 +983,10 @@ class CropDataApp(MDApp):
         l, z = self.lugar, self.pron_abajo
         self.busca_txt.text = l["nombre"]
         z.clear_widgets()
+        self.pintar_mapa_clima()
         self.pintar_pildora()
+        if not self.detalle:
+            return
         horas = fuentes.horas_pronostico(self.pron, self.modelo_pron, l["lat"], l["lon"], self.paso) if self.pron else []
         self.pintar_insignia()
         if horas:
@@ -987,9 +1016,116 @@ class CropDataApp(MDApp):
         if self.panel:
             z.add_widget(self.panel_opciones())
 
+    # --- mapa del tiempo -----------------------------------------------------
+    def poner_grilla(self, g):
+        self.grilla = g if g and g.get("horas", {}).get("vv") else None
+        if self.grilla:
+            ini = hora_inicio(self.grilla)
+            ya = fuentes.hora_local({"desfase": self.grilla["desfase"]})
+            self.hora_mapa = max(0, min(len(self.grilla["horas"]["vv"]) - 1, int((ya - ini).total_seconds() // 3600)))
+
+    def refrescar_grilla(self):
+        """Usa la copia guardada si es de este modelo y tiene menos de 3 horas; si no, la baja."""
+        mod = self.modelo_pron
+        n = self.archivo(f"grilla_{mod}", self.lugar)
+        g = self.leer(n, None) or (json.loads((DATA / "grilla.json").read_text()) if self.es_demo and mod == "ecmwf_ifs025" else None)
+        if g and g is not self.grilla and g.get("modelo") == mod:
+            self.poner_grilla(g)
+            self.pintar_mapa_clima()
+        viejo = not g or fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(g["emitido"]) > timedelta(hours=3)
+        if not viejo or self.intento_grilla == (n, datetime.now().strftime("%H%M")[:3]):
+            return
+        self.intento_grilla = (n, datetime.now().strftime("%H%M")[:3])  # a lo más un intento cada 10 minutos
+        lugar = self.lugar
+
+        def listo(r, e):
+            if r and lugar is self.lugar and self.modelo_pron == mod:
+                self.escribir(n, r)
+                self.poner_grilla(r)
+                self.pintar_pronostico() if self.sm.current == "Pronóstico" else None
+        self.en_hilo(lambda: fuentes.grilla(lugar["lat"], lugar["lon"], mod), listo)
+
+    def pintar_mapa_clima(self):
+        """Capa de color, botones de capas, leyenda y línea de tiempo (esta última solo con el detalle cerrado)."""
+        g = self.grilla if self.grilla and self.grilla.get("modelo") == self.modelo_pron else None
+        self.capa.particulas_on = self.particulas
+        self.capa.poner(g, self.capa_mapa, self.hora_mapa)
+        self.capa.c_fondo.a = .62 if g else 0
+        self.capas_btn.clear_widgets()
+        for k, ic in (("vv", "weather-windy"), ("t", "thermometer"), ("pp", "weather-pouring"), ("nu", "weather-cloudy")):
+            self.capas_btn.add_widget(self.boton_capa(ic, {"t": "Temp."}.get(k, CAPAS_CLIMA[k][0]), k == self.capa_mapa, lambda k=k: self.elegir_capa(k)))
+        self.capas_btn.add_widget(self.boton_capa("transit-connection-variant", "Partíc.", self.particulas, self.alternar_particulas))
+        for w in (self.ley_mapa, self.cerrar_det):
+            if w.parent:
+                w.parent.remove_widget(w)
+        if self.linea and self.linea.parent:
+            self.linea.detener()
+            self.zona_mapa.remove_widget(self.linea)
+        self.linea = None
+        if g:
+            self.ley_mapa.poner(self.capa_mapa)
+            if self.detalle:
+                self.ley_mapa.pos_hint = {"x": .03, "y": .02}
+                self.ley_mapa.width = dp(250)
+                self.insignia.pos_hint = {"x": .03, "y": .1}
+            else:
+                self.linea = LineaTiempo(hora_inicio(g), self.capa.n_horas, self.capa.hora, self.mover_hora, pos_hint={"x": 0, "y": 0})
+                self.zona_mapa.add_widget(self.linea)
+                self.ley_mapa.pos_hint = {"center_x": .5, "y": .135}
+                self.ley_mapa.width = min(dp(320), Window.width * .9)
+                self.insignia.pos_hint = {"x": .03, "y": .2}
+            self.zona_mapa.add_widget(self.ley_mapa)
+        else:
+            self.insignia.pos_hint = {"x": .03, "y": .06}
+        if self.detalle:
+            self.zona_mapa.add_widget(self.cerrar_det)
+        self.pintar_insignia()
+
+    def boton_capa(self, icono, nombre, activo, accion):
+        b = Boton(orientation="vertical", size_hint=(None, None), size=(dp(52), dp(46)), radius=[dp(10)] * 4, padding=(0, dp(4), 0, dp(3)),
+                  md_bg_color=G.PRIMARIO if activo else (.12, .12, .13, .78))
+        i = self._icono_plano(icono, None, 20)
+        i.pos_hint = {"center_x": .5}
+        b.add_widget(i)
+        b.add_widget(MDLabel(text=nombre, halign="center", theme_font_size="Custom", font_size="9.5sp", theme_text_color="Custom",
+                             text_color=G.FONDO, size_hint_y=None, height=dp(12), shorten=True))
+        b.bind(on_release=lambda *_: accion())
+        return b
+
+    def elegir_capa(self, k):
+        self.capa_mapa = k
+        self.guardar_estado()
+        self.pintar_mapa_clima()
+
+    def alternar_particulas(self):
+        self.particulas = not self.particulas
+        self.guardar_estado()
+        self.pintar_mapa_clima()
+
+    def mover_hora(self, h):
+        self.hora_mapa = h
+        self.capa.poner(self.capa.grilla, hora=h)
+        self.pintar_insignia()
+
+    def mostrar_detalle(self, si):
+        self.detalle = si
+        self.pintar_pronostico()
+        Clock.schedule_once(lambda *_: self.centrar_mapa({"lat": self.centro_mapa[0], "lon": self.centro_mapa[1]}), 0)
+
     def pintar_insignia(self):
-        """Temperatura y viento de este momento según el modelo elegido."""
+        """Temperatura y viento en el punto: a la hora de la línea de tiempo, o de este momento."""
         self.insignia.clear_widgets()
+        if self.capa.grilla and not self.detalle:
+            l = self.lugar
+            t, w = self.capa.valor(l["lat"], l["lon"], "t"), self.capa.valor(l["lat"], l["lon"], "vv")
+            if t is not None:
+                for tx, tam, color, r in ((f"{fmt(t)}°", 19, "#f7ee5a", [dp(20), dp(20), 0, 0]),
+                                          (f"{fmt(w)} km/h", 10.5, "#9ccdf3", [0, 0, dp(20), dp(20)])):
+                    b = MDBoxLayout(md_bg_color=G.hx(color), radius=r, size_hint_y=1.5 if tam > 15 else 1)
+                    b.add_widget(MDLabel(text=tx, halign="center", theme_font_size="Custom", font_size=f"{tam}sp",
+                                         theme_text_color="Custom", text_color=G.TINTA))
+                    self.insignia.add_widget(b)
+                return
         h = fuentes.horas_pronostico(self.pron, self.modelo_pron, self.lugar["lat"], self.lugar["lon"]) if self.pron else []
         ya = fuentes.hora_local(self.pron) if self.pron else None
         v = next((x for x in h if x["hora"] <= ya < x["hora"] + timedelta(hours=1)), None) if h else None
@@ -1053,6 +1189,7 @@ class CropDataApp(MDApp):
             self.modelo_pron = k
             if self.modo_tabla == "comparar":
                 self.modo_tabla = "basico"
+            self.refrescar_grilla()
             self.pintar_pronostico()
         ks = [k for k in fuentes.MODELOS if self.pron and k in self.pron["modelos"]]
         nota = "Sin datos descargados."
@@ -1185,3 +1322,10 @@ class CropDataApp(MDApp):
             self.registros[self.llave] = reg + [{"temporada": t, "inicio": f.isoformat(), "kg": kg}]
             self.escribir("cosechas.json", self.registros)
         self.pintar()
+
+    def on_pause(self):
+        self.capa.animar(False)
+        return True
+
+    def on_resume(self):
+        self.capa.animar(self.sm.current == "Pronóstico")

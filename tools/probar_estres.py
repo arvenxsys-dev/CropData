@@ -77,6 +77,7 @@ def estados():
         app.contra = random.choice([PROM] + [a for a in app.m.anios if a != app.sel])
         app.resp = random.choice(("inicio", "kg"))
         app.panel, app.paso = random.random() < .4, random.choice((1, 3))
+        app.detalle, app.capa_mapa = random.random() < .6, random.choice(("vv", "t", "pp", "nu"))
         app.modo_tabla, app.modelo_pron = random.choice(list(app.MODOS)), random.choice(list(app.pron["modelos"]))
         c = app.cultivo(); app.m.fijar_cultivo(c["tb"], c["tu"], c["ref"])
         for v, app.var in random.sample(casos, 4):

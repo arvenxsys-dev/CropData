@@ -83,12 +83,40 @@ def mapa_chico():
         p = app.punto
         revisar("tocar el mapa del pronóstico elige un punto", app.pendiente and p["lon"] > app.lugar["lon"] and p["lat"] > app.lugar["lat"])
         tocar(*app.pildora.to_window(*app.pildora.center))
-        Clock.schedule_once(lambda *_: (revisar("y lo analiza sin moverlo", pedidos == [(p["lat"], p["lon"])]), pedidos.clear(), clima()), 1)
+        Clock.schedule_once(lambda *_: (revisar("y lo analiza sin moverlo", pedidos == [(p["lat"], p["lon"])]), pedidos.clear(), capas()), 1)
     Clock.schedule_once(listo, .4)
 
 
+def capas():
+    """Mapa del tiempo: cerrar el detalle, cambiar de capa y arrastrar la línea de tiempo."""
+    app.usar_lugar(app.demo); app.ir("Pronóstico"); app.detalle = True; app.pintar_pronostico()
+
+    def cerrar(*_):
+        tocar(*app.cerrar_det.to_window(*app.cerrar_det.center))
+        Clock.schedule_once(capa, .6)
+
+    def capa(*_):
+        revisar("la X cierra el detalle y muestra la línea de tiempo", not app.detalle and app.linea is not None)
+        b = app.capas_btn.children[-2]  # temperatura
+        tocar(*b.to_window(*b.center))
+        Clock.schedule_once(linea, .5)
+
+    def linea(*_):
+        revisar("el botón de capa cambia a temperatura", app.capa_mapa == "t" and app.capa.capa == "t")
+        l = app.linea
+        h0 = l.hora
+        x, y = l.to_window(l.x_de(h0), l.y + l.height / 2)
+        t = UnitTestTouch(x, y); t.touch_down(); t.touch_move(x + 150, y); t.touch_up()
+        Clock.schedule_once(lambda *_: (revisar("arrastrar la línea de tiempo avanza las horas del mapa",
+                                                 l.hora > h0 + 10 and app.capa.hora == l.hora), fin_capas()), .4)
+
+    def fin_capas():
+        app.elegir_capa("vv"); app.mostrar_detalle(True); clima()
+    Clock.schedule_once(cerrar, 1)
+
+
 def clima():
-    app.var = "gdd"; app.ir("Clima"); app.pintar(); Clock.schedule_once(zoom, .8)
+    app.var, app.zoom = "gdd", (999, None, None); app.ir("Clima"); app.pintar(); Clock.schedule_once(zoom, .8)
 
 
 def zoom(*_):
@@ -96,11 +124,11 @@ def zoom(*_):
     tocar(*g.to_window(g.sv.center_x, g.center_y))
 
     def leer(*_):
-        revisar("tocar el gráfico marca un día", g.marca is not None and 180 < g.marca < 280)
+        revisar(f"tocar el gráfico marca un día ({g.marca}, {g.visible()})", g.marca is not None and 180 < g.marca < 280)
         g.zoom(31); a = g.visible()[0]
         Clock.schedule_once(lambda *_: arrastrar(g, 150, 0, lambda: (
             revisar("arrastrar el gráfico con zoom retrocede días", g.visible()[0] < a - 5), pagina(g))), .3)
-    Clock.schedule_once(leer, .5)
+    Clock.schedule_once(leer, 1.2)  # la página suelta el toque 0,2 s después; con la CPU ocupada, más
 
 
 def pagina(g):
