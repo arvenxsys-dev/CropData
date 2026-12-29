@@ -17,7 +17,7 @@ icon.filename = %(source.dir)s/recursos/icono.png
 icon.adaptive_foreground.filename = %(source.dir)s/recursos/icono_frente.png
 icon.adaptive_background.filename = %(source.dir)s/recursos/icono_fondo.png
 presplash.filename = %(source.dir)s/recursos/inicio.png
-android.presplash_color = #000000
+android.presplash_color = #060c22
 
 orientation = portrait
 fullscreen = 0
