@@ -22,10 +22,10 @@ TEMAS = {
 
 def usar_tema(clave):
     """Fija los colores que dependen del tema: principal y sus mezclas con blanco."""
-    global PRIMARIO, FICHA, TINTE, BOTON, CLARO
+    global PRIMARIO, FICHA, PILDORA, TINTE, BOTON, CLARO
     PRIMARIO = hx(TEMAS[clave][1])
     mezcla = lambda f: [c * f + 1 - f for c in PRIMARIO[:3]] + [1]
-    FICHA, TINTE, BOTON, CLARO = mezcla(.84), mezcla(.13), mezcla(.10), mezcla(.04)
+    FICHA, PILDORA, TINTE, BOTON, CLARO = mezcla(.84), mezcla(.28), mezcla(.13), mezcla(.10), mezcla(.04)
 
 
 usar_tema("hoja")

@@ -7,6 +7,19 @@ os.environ.update(KIVY_NO_ARGS="1", XDG_CONFIG_HOME=tempfile.mkdtemp(), KIVY_MET
 from kivy.config import Config
 Config.set("graphics", "width", "400"); Config.set("graphics", "height", "860"); Config.set("graphics", "maxfps", "0")
 from kivy.base import EventLoop
+import kivy.graphics
+
+# Ningún widget puede crear un FBO: el del efecto de onda de KivyMD cierra la app en GPU Adreno (KivyMD #1900)
+FBOS = []
+
+
+class FboVigilado(kivy.graphics.Fbo):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        FBOS.append("".join(traceback.format_stack(limit=9)))
+
+
+kivy.graphics.Fbo = FboVigilado
 from kivy.clock import Clock
 from kivy.core.window import Window
 from cropdata import fuentes
@@ -120,6 +133,9 @@ def correr(*_):
     n = {"estados": estados, "toques": toques, "gestos": gestos}[modo]()
     for (e, d), l in fallas.items():
         print("FALLA", len(l), "veces:", e, "|", d, "| ej.", l[0], flush=True)
+    if FBOS:
+        print("FBO creados:", len(FBOS), "p. ej.", FBOS[0])
+        fallas["fbo"] = FBOS
     print("TOTAL", n, "pasos,", len(fallas), "fallas distintas", flush=True)
     app.stop()
 

@@ -18,10 +18,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy_garden.mapview import MapMarker, MapSource, MapView
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDIcon, MDLabel
-from kivymd.uix.navigationbar import (MDNavigationBar, MDNavigationItem, MDNavigationItemIcon,
-                                      MDNavigationItemLabel)
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
@@ -60,17 +57,34 @@ def caja(*hijos, orient="vertical", sep=8, **k):
 
 
 def tarjeta(*hijos, color=G.FONDO):
-    c = MDCard(style="filled", theme_bg_color="Custom", md_bg_color=color, radius=[dp(16)] * 4, padding=dp(16),
-               size_hint_y=None, ripple_behavior=False)
-    b = caja(*hijos)
-    c.add_widget(b)
-    b.bind(height=lambda _, h: setattr(c, "height", h + dp(32)))
-    c.height = b.height + dp(32)
-    return c
+    # MDCard no sirve: crea el FBO del efecto de onda, que cierra la app en GPU Adreno (KivyMD #1900).
+    return caja(*hijos, padding=dp(16), md_bg_color=color, radius=[dp(16)] * 4)
 
 
 class Boton(ButtonBehavior, MDBoxLayout):
-    """Botón plano; MDButton no respeta bien el ancho repartido."""
+    """Botón plano, sin el efecto de onda de KivyMD (cierra la app en GPU Adreno, KivyMD #1900)."""
+
+
+class Pestana(Boton):
+    """Una pestaña de la barra inferior: ícono con píldora y nombre."""
+
+    def __init__(self, nombre, icono, **k):
+        super().__init__(orientation="vertical", padding=(0, dp(10), 0, dp(10)), spacing=dp(4), **k)
+        self.nombre = nombre
+        self.pildora = MDBoxLayout(size_hint=(None, None), size=(dp(56), dp(32)), radius=[dp(16)] * 4,
+                                   padding=(dp(16), 0), pos_hint={"center_x": .5})
+        self.icono = MDIcon(icon=icono, theme_text_color="Custom", text_color=G.SUAVE, pos_hint={"center_y": .5})
+        self.pildora.add_widget(self.icono)
+        self.rotulo = MDLabel(text=nombre, halign="center", theme_font_size="Custom", font_size="12sp",
+                              theme_text_color="Custom", text_color=G.SUAVE, size_hint_y=None, height=dp(18))
+        self.add_widget(self.pildora)
+        self.add_widget(self.rotulo)
+
+    def marcar(self, activa):
+        self.pildora.md_bg_color = G.PILDORA if activa else (0, 0, 0, 0)
+        self.icono.text_color = G.PRIMARIO if activa else G.SUAVE
+        self.rotulo.text_color = G.TINTA if activa else G.SUAVE
+        self.rotulo.bold = activa
 
 
 class Selector(ModalView):
@@ -172,12 +186,13 @@ class CropDataApp(MDApp):
             sv.add_widget(self.cont[n])
             sc.add_widget(sv)
             self.sm.add_widget(sc)
-        self.barra = MDNavigationBar(on_switch_tabs=lambda _b, _i, _ic, t: self.ir(t))
+        self.barra = MDBoxLayout(size_hint_y=None, height=dp(76), md_bg_color=G.TINTE)
         for n, ic in (("Resumen", "view-dashboard-outline"), ("Clima", "chart-line"),
                       ("Pronóstico", "weather-partly-rainy"), ("NDVI", "satellite-variant"),
                       ("Cosecha", "fruit-cherries")):
-            self.barra.add_widget(MDNavigationItem(MDNavigationItemIcon(icon=ic), MDNavigationItemLabel(text=n),
-                                                   active=n == "Resumen"))
+            t = Pestana(n, ic)
+            t.bind(on_release=lambda t: self.ir(t.nombre))
+            self.barra.add_widget(t)
         self.raiz = raiz = MDBoxLayout(orientation="vertical", md_bg_color=G.CLARO)
         self.cab = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8),
                                padding=(dp(14), dp(14), dp(14), dp(12)), md_bg_color=G.PRIMARIO)
@@ -247,6 +262,7 @@ class CropDataApp(MDApp):
         self.theme_cls.primary_palette = G.TEMAS[t][2]
         Window.clearcolor = self.raiz.md_bg_color = G.CLARO
         self.cab.md_bg_color = G.PRIMARIO
+        self.barra.md_bg_color = G.TINTE
         self.guardar_estado()
         self.pintar()
 
@@ -259,6 +275,7 @@ class CropDataApp(MDApp):
     # --- navegación --------------------------------------------------------
     def ir(self, nombre):
         self.sm.current = nombre
+        self.marcar_pestana()
         if self.pintado.get(nombre) != self.cambio:
             self.pintar_vista()
 
@@ -319,7 +336,12 @@ class CropDataApp(MDApp):
         self.pintar_cabecera()
         self.pintar_vista()
 
+    def marcar_pestana(self):
+        for t in self.barra.children:
+            t.marcar(t.nombre == self.sm.current)
+
     def pintar_cabecera(self):
+        self.marcar_pestana()
         self.cab.clear_widgets()
         self.cab.add_widget(self.fila([
             self.boton(self.lugar["nombre"], True, self.abrir_mapa, True, "map-marker", size_hint_x=1.15),

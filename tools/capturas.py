@@ -16,8 +16,8 @@ def ver(v, y=1, **at):
     def f():
         for k, x in at.items():
             setattr(app, k, x)
-        it = next(i for i in app.barra.children if i.ids.label_container.children[0].text == v)
-        app.barra.set_active_item(it)
+        app.sm.current = v
+        app.pintar()
         Clock.schedule_once(lambda *_: setattr(app.sm.get_screen(v).children[0], "scroll_y", y), .3)
     return f
 
