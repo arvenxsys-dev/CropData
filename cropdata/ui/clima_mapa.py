@@ -235,6 +235,12 @@ class CapaClima(Widget):
         self.rect = (x0, y0, x1 - x0, y1 - y0)
         self.g_fondo.texture = self.textura()
         self.g_fondo.pos, self.g_fondo.size = (x0, y0), (x1 - x0, y1 - y0)
+        self._diag = getattr(self, "_diag", 0) + 1
+        if self._diag in (1, 5, 40):  # rastro para la prueba en Android
+            print("CAPA", self._diag, "rect", [round(v) for v in self.rect], "alfa", self.c_fondo.a, "tex",
+                  self.g_fondo.texture and self.g_fondo.texture.size, "vacio", list(self.g_vacio.size), "mapa", list(mv.pos), list(mv.size),
+                  "orden", [type(w).__name__ for w in reversed(self.parent.children)] if self.parent else None,
+                  "fondo", list(mv.background_color), "visible", self.opacity, self.disabled)
         if viejo and viejo[2] and self.parts:  # mover las partículas con el mapa
             ax, ay = self.rect[2] / viejo[2], self.rect[3] / viejo[3]
             for p in self.parts:

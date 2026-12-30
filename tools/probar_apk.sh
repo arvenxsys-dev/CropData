@@ -43,6 +43,7 @@ adb shell input swipe 950 1800 450 1800 300; sleep 3; foto horas  # deslizar las
 tocar 700 888 3; foto modelos  # despliega las opciones de la barra
 tocar 700 888 2                   # vuelve a plegar las opciones
 tocar 930 503 4; foto mapa_clima  # la X cierra el detalle: mapa del tiempo con partículas
+echo "=== capa en vivo"; adb logcat -d | grep -E " CAPA |Tesela" | cut -c1-420 | tail -8
 tocar 930 200 3; foto capa_temp   # capa de temperatura
 grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-9.]+" | tail -1); echo "PUNTO CONSULTADO $grep_punto"
 
@@ -74,6 +75,7 @@ PY
 
 VIVO=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d > prueba/logcat.txt
+echo "=== capa"; grep -E "CAPA|Tesela" prueba/logcat.txt | cut -c1-400 | tail -12
 echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:" prueba/logcat.txt | grep -v extracting | tail -150
 [ -n "$VIVO" ] && echo "RESULTADO: la app sigue abierta (pid $VIVO)" || { echo "RESULTADO: la app se cerró"; exit 1; }
 grep -E " python +:.*Traceback" prueba/logcat.txt | grep -v mtdev && echo "AVISO: hubo trazas de error"
