@@ -218,7 +218,8 @@ class CropDataApp(MDApp):
         self.filas_tabla = self.guardado.get("filas", ["t", "st", "pp", "vv", "ra", "dv"])
         self.capas_abiertas = self.guardado.get("capas_abiertas", True)
         self.estilo_p = self.guardado.get("estilo_p", "oscuro")
-        self.altura = self.guardado.get("altura", "lugar")  # temperatura a la altura del lugar o del modelo
+        # temperatura a la altura del terreno del modelo (como Windy) salvo que el usuario elija la del lugar
+        self.altura = self.guardado.get("altura", "modelo") if self.guardado.get("altura_elegida") else "modelo"
         self.detalle, self.grilla, self.hora_mapa, self.intento_grilla = True, None, None, None
         self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
@@ -388,7 +389,7 @@ class CropDataApp(MDApp):
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
             "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla, "capa": self.capa_mapa, "particulas": self.particulas,
             "filas": self.filas_tabla, "capas_abiertas": self.capas_abiertas,
-            "estilo_p": self.estilo_p, "altura": self.altura,
+            "estilo_p": self.estilo_p, "altura": self.altura, "altura_elegida": True,
             "ciclo": self.ciclo, "alcance": self.alcance, "acum_lluvia": self.acum_lluvia,
             "lugar": self.archivo("lugar", self.lugar)})
 
@@ -1150,12 +1151,11 @@ class CropDataApp(MDApp):
         mod = self.modelo_pron
         n = self.archivo(f"grilla_{mod}", self.lugar)
         g = self.leer(n, None) or (json.loads((DATA / "grilla.json").read_text()) if self.es_demo and mod == "ecmwf_ifs" else None)
-        if g and g.get("altura", "lugar") != self.altura:
-            g = None if not self.grilla or self.grilla.get("altura", "lugar") != self.altura else self.grilla
+        otra_altura = bool(g) and g.get("altura", "lugar") != self.altura  # se muestra mientras llega la nueva
         if g and g is not self.grilla and g.get("modelo") == mod:
             self.poner_grilla(g)
             self.pintar_mapa_clima()
-        viejo = not g or fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(g["emitido"]) > timedelta(hours=3)
+        viejo = not g or otra_altura or fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(g["emitido"]) > timedelta(hours=3)
         if not viejo or self.intento_grilla == (n, datetime.now().strftime("%H%M")[:3]):
             return
         self.intento_grilla = (n, datetime.now().strftime("%H%M")[:3])  # a lo más un intento cada 10 minutos
@@ -1404,7 +1404,7 @@ class CropDataApp(MDApp):
                    for k, n, *_ in TablaHoras.OPCIONALES]),
             linea([ficha("Altura del lugar" + (f" ({fmt(self.lugar['alt'])} m)" if self.lugar.get("alt") is not None else ""),
                          self.altura == "lugar", lambda: self.elegir_altura("lugar")),
-                   ficha("Altura del modelo (como Windy)", self.altura == "modelo", lambda: self.elegir_altura("modelo"))]),
+                   ficha("Altura del modelo, como Windy", self.altura == "modelo", lambda: self.elegir_altura("modelo"))]),
             linea([ficha("Cada 1 h", self.paso == 1, lambda: self.elegir_paso(1)), ficha("Cada 3 h", self.paso == 3, lambda: self.elegir_paso(3)),
                    ficha("Resumen de 7 días", False, self.abrir_semana, "table")]),
             texto(nota, 10.5, (1, 1, 1, .85)), sep=2, padding=(dp(8), dp(2), dp(8), dp(8)), md_bg_color=G.PRIMARIO)

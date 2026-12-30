@@ -92,14 +92,14 @@ def normalizar(pron):
     return pron
 
 
-def pronostico(lat, lon, altura="lugar"):
+def pronostico(lat, lon, altura="modelo"):
     """Todos los modelos, hora a hora y en hora local; incluye los 7 días previos para empalmar con ERA5."""
     d = _get("api", "forecast", latitude=lat, longitude=lon, timezone="auto", past_days=7, forecast_days=16,
              hourly=",".join(HORARIAS.values()), models=",".join(MODELOS), **_altura(altura))
     return resumir_respuesta(d, altura=altura)
 
 
-def resumir_respuesta(d, ahora=None, altura="lugar"):
+def resumir_respuesta(d, ahora=None, altura="modelo"):
     h = d["hourly"]
     m = {k: {c: [None if x is None else round(x, 1) for x in h.get(f"{v}_{k}") or []] for c, v in HORARIAS.items()}
          for k in MODELOS}
@@ -156,7 +156,7 @@ GRILLA_N, GRILLA_DLAT, GRILLA_DLON = 9, .3, .4
 CAPAS_GRILLA = {"t": "temperature_2m", "vv": "wind_speed_10m", "dv": "wind_direction_10m", "pp": "precipitation", "nu": "cloud_cover"}
 
 
-def grilla(lat, lon, modelo, altura="lugar"):
+def grilla(lat, lon, modelo, altura="modelo"):
     """Pronóstico de un modelo en una grilla regular, para pintar capas en el mapa.
 
     Devuelve {modelo, inicio, desfase, lats (sur a norte), lons (oeste a este), horas: {var: [[fila][col]] por hora}}.
