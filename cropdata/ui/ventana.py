@@ -422,19 +422,22 @@ class TablaHoras(Ventana):
     izq = dp(112)
     COL = 34
     CAB = 25
-    BASE = [("hora", "Hora", "h", 25), ("icono", "", "", 27), ("t", "Temperatura", "°C", 25), ("st", "Sens. térmica", "°C", 20),
-            ("pp", "Lluvia", "mm", 20), ("vv", "Viento", "km/h", 20), ("ra", "Rachas", "km/h", 17), ("dv", "Dir. viento", "", 20)]
-    AGRO = [("hr", "Humedad", "%", 19), ("dpv", "DPV", "kPa", 19)]
+    FIJAS = [("hora", "Hora", "h", 25), ("icono", "", "", 27)]
+    OPCIONALES = [("t", "Temperatura", "°C", 25), ("st", "Sens. térmica", "°C", 20), ("pp", "Lluvia", "mm", 20),
+                  ("vv", "Viento", "km/h", 20), ("ra", "Rachas", "km/h", 17), ("dv", "Dir. viento", "", 20),
+                  ("hr", "Humedad", "%", 19), ("dpv", "DPV", "kPa", 19)]
 
-    def __init__(self, horas, ahora, paso, modo="basico", modelos=None, notas=None, avisar=None, inicio=None, **k):
+    def __init__(self, horas, ahora, paso, modo="basico", modelos=None, notas=None, avisar=None, inicio=None, filas=None, **k):
+        """filas: claves de OPCIONALES que se muestran."""
         """modelos: {nombre: {hora: (temperatura, lluvia)}} para el modo 'comparar'. notas: {día: texto}."""
         self.horas, self.ahora, self.paso, self.avisar, self._ini = horas, ahora, paso, avisar, inicio
         self.notas, self.modelos = notas or {}, modelos or {}
         self.col = dp(self.COL)
         if modo == "comparar":
-            self.filas = self.BASE[:2] + [(("mod", n), n, "°C", 23) for n in self.modelos]
+            self.filas = self.FIJAS + [(("mod", n), n, "°C", 23) for n in self.modelos]
         else:
-            self.filas = self.BASE + (self.AGRO if modo == "agro" else [])
+            ver = set(filas if filas is not None else ("t", "st", "pp", "vv", "ra", "dv"))
+            self.filas = self.FIJAS + [f for f in self.OPCIONALES if f[0] in ver]
         t = [h["t"] for h in horas]
         self.tmin, self.tmax = min(t), max(t)
         super().__init__(dp(self.CAB + sum(f[3] for f in self.filas) + 5), **k)
@@ -477,8 +480,7 @@ class TablaHoras(Ventana):
             if not h["dia"]:
                 Color(*hx("#e9e9f4"))
                 Rectangle(pos=(x, self.y), size=(c + 1, tope - self.y))
-        claves = [f[0] for f in self.filas]
-        if "pp" in claves:
+        if "t" in [f[0] for f in self.filas]:
             self._curva(vis, tope)
         y = tope
         for clave, _, _, alto in self.filas:
@@ -524,7 +526,12 @@ class TablaHoras(Ventana):
         """Relleno de temperatura detrás de las filas de temperatura, sensación y lluvia."""
         alto = {f[0]: dp(f[3]) for f in self.filas}
         arriba = tope - alto["hora"] - alto["icono"] * .75
-        base = tope - sum(alto[k] for k in ("hora", "icono", "t", "st", "pp"))
+        # la curva baja hasta la última fila seguida de temperatura, sensación y lluvia que esté visible
+        claves = [f[0] for f in self.filas]
+        i = claves.index("t")
+        while i + 1 < len(claves) and claves[i + 1] in ("st", "pp"):
+            i += 1
+        base = tope - sum(alto[k] for k in claves[:i + 1])
         n = len(self.horas)
         f = lambda t: .28 + .72 * (t - self.tmin) / max(1, self.tmax - self.tmin)
         tex = degradado()

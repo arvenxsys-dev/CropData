@@ -28,7 +28,7 @@ from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
-from .clima_mapa import CAPAS as CAPAS_CLIMA, CapaClima, Leyenda, LineaTiempo, Rotulos, hora_inicio
+from .clima_mapa import CAPAS as CAPAS_CLIMA, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -212,6 +212,8 @@ class CropDataApp(MDApp):
                         (self.guardado.get("ajustes") or self.guardado.get("bases") or {}).items()}
         self.ver_prom, self.ver_otras = self.guardado.get("ver", [True, False])
         self.capa_mapa, self.particulas = self.guardado.get("capa", "vv"), self.guardado.get("particulas", True)
+        self.filas_tabla = self.guardado.get("filas", ["t", "st", "pp", "vv", "ra", "dv"])
+        self.capas_abiertas = self.guardado.get("capas_abiertas", True)
         self.detalle, self.grilla, self.hora_mapa, self.intento_grilla = True, None, None, None
         self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
@@ -377,6 +379,7 @@ class CropDataApp(MDApp):
         self.escribir("estado.json", {
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
             "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla, "capa": self.capa_mapa, "particulas": self.particulas,
+            "filas": self.filas_tabla, "capas_abiertas": self.capas_abiertas,
             "lugar": self.archivo("lugar", self.lugar)})
 
     def elegir_tema(self, t):
@@ -895,16 +898,11 @@ class CropDataApp(MDApp):
         arriba.add_widget(ic("heart-outline", self.abrir_guardados))
         self.mapa_p = Mapa(self.marcar_en_pronostico, lat=self.demo["lat"], lon=self.demo["lon"], zoom=10,
                            cache_dir=str(self.dir / "mapas"), size_hint=(1, 1))
-        fuente = lambda serv, ext: MapSource(url=ESRI % serv, cache_key="esri_" + serv.split("/")[-1].lower(), image_ext=ext,
-                                             max_zoom=16, cache_dir=str(self.dir / "mapas"), attribution="")
-        self.mapa_p.map_source = fuente("Canvas/World_Dark_Gray_Base", "jpg")
-        self.mapa_p.background_color = (.16, .16, .17, 1)
-        self.capa = CapaClima()
-        self.mapa_p.add_layer(self.capa)
+        self.mapa_p.map_source = FuenteNoche(cache_dir=str(self.dir / "mapas"))
+        self.mapa_p.background_color = (0, 0, 0, 0)  # la capa de color va detrás y se ve a través del mapa
+        self.capa = CapaClima(self.mapa_p)
         self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
         self.mapa_p.add_marker(self.pin_p)
-        self.rotulos = Rotulos(self.mapa_p, fuente("Canvas/World_Dark_Gray_Reference", "png"), size_hint=(1, 1),
-                               cache_dir=str(self.dir / "mapas"))
         self.capas_btn = MDBoxLayout(orientation="vertical", size_hint=(None, None), width=dp(52), adaptive_height=True,
                                      spacing=dp(6), pos_hint={"right": .98, "top": .97})
         self.ley_mapa = Leyenda(pos_hint={"center_x": .5, "y": .015})
@@ -926,7 +924,7 @@ class CropDataApp(MDApp):
         self.mapa_p.bind(size=lambda m, _: Clock.schedule_once(lambda *_: (m.center_on(*self.centro_mapa), m.trigger_update(True)), 0))
         credito = MDLabel(text="Mapas © Esri. Pronóstico: Open-Meteo", theme_font_size="Custom", font_size="9sp", theme_text_color="Custom",
                           text_color=(1, 1, 1, .7), adaptive_size=True, pos_hint={"x": .02, "top": .99})
-        for w in (self.mapa_p, self.rotulos, self.capas_btn, self.insignia, credito):
+        for w in (self.capa, self.mapa_p, self.capa.encima, self.capas_btn, self.insignia, credito):
             self.zona_mapa.add_widget(w)
         self.pron_abajo = MDBoxLayout(orientation="vertical", adaptive_height=True)
         for w in (arriba, self.zona_mapa, self.pron_abajo):
@@ -1005,7 +1003,7 @@ class CropDataApp(MDApp):
                 tira.seguir(*tabla.tramo())
                 self.ver_hora = tabla.primera()
             ini = self.ver_hora if self.ver_hora and self.ver_hora >= horas[0]["hora"] else horas[0]["hora"]
-            tabla = TablaHoras(horas, ahora, self.paso, self.modo_tabla, mods, notas, seguir, ini)
+            tabla = TablaHoras(horas, ahora, self.paso, self.modo_tabla, mods, notas, seguir, ini, self.filas_tabla)
             z.add_widget(tira)
             z.add_widget(tabla)
         else:
@@ -1050,11 +1048,23 @@ class CropDataApp(MDApp):
         g = self.grilla if self.grilla and self.grilla.get("modelo") == self.modelo_pron else None
         self.capa.particulas_on = self.particulas
         self.capa.poner(g, self.capa_mapa, self.hora_mapa)
-        self.capa.c_fondo.a = .62 if g else 0
+        self.capa.c_fondo.a = 1 if g else 0
         self.capas_btn.clear_widgets()
-        for k, ic in (("vv", "weather-windy"), ("t", "thermometer"), ("pp", "weather-pouring"), ("nu", "weather-cloudy")):
-            self.capas_btn.add_widget(self.boton_capa(ic, {"t": "Temp."}.get(k, CAPAS_CLIMA[k][0]), k == self.capa_mapa, lambda k=k: self.elegir_capa(k)))
-        self.capas_btn.add_widget(self.boton_capa("transit-connection-variant", "Partíc.", self.particulas, self.alternar_particulas))
+        capas = (("vv", "weather-windy"), ("t", "thermometer"), ("pp", "weather-pouring"), ("nu", "weather-cloudy"))
+        for k, ic in capas:  # plegados: solo la capa en uso
+            if self.capas_abiertas or k == self.capa_mapa:
+                self.capas_btn.add_widget(self.boton_capa(ic, {"t": "Temp."}.get(k, CAPAS_CLIMA[k][0]), k == self.capa_mapa,
+                                                          lambda k=k: self.elegir_capa(k)))
+        if self.capas_abiertas:
+            self.capas_btn.add_widget(self.boton_capa("transit-connection-variant", "Partíc.", self.particulas, self.alternar_particulas))
+        pestana = Boton(size_hint=(None, None), size=(dp(52), dp(24)), radius=[dp(8)] * 4, md_bg_color=(.12, .12, .13, .78))
+        i = self._icono_plano("chevron-up" if self.capas_abiertas else "chevron-down", None, 18)
+        i.pos_hint = {"center_x": .5, "center_y": .5}
+        pestana.add_widget(MDBoxLayout())
+        pestana.add_widget(i)
+        pestana.add_widget(MDBoxLayout())
+        pestana.bind(on_release=lambda *_: self.alternar_capas())
+        self.capas_btn.add_widget(pestana)
         for w in (self.ley_mapa, self.cerrar_det):
             if w.parent:
                 w.parent.remove_widget(w)
@@ -1091,6 +1101,17 @@ class CropDataApp(MDApp):
                              text_color=G.FONDO, size_hint_y=None, height=dp(12), shorten=True))
         b.bind(on_release=lambda *_: accion())
         return b
+
+    def alternar_capas(self):
+        self.capas_abiertas = not self.capas_abiertas
+        self.guardar_estado()
+        self.pintar_mapa_clima()
+
+    def alternar_fila(self, k):
+        f = self.filas_tabla
+        self.filas_tabla = [x for x in f if x != k] if k in f else [x for x, *_ in TablaHoras.OPCIONALES if x in f + [k]]
+        self.guardar_estado()
+        self.pintar_pronostico()
 
     def elegir_capa(self, k):
         self.capa_mapa = k
@@ -1182,6 +1203,8 @@ class CropDataApp(MDApp):
 
         def modo(m):
             self.modo_tabla = m
+            if m == "agro":  # el modo agrícola suma humedad y DPV
+                self.filas_tabla = [x for x, *_ in TablaHoras.OPCIONALES if x in self.filas_tabla + ["hr", "dpv"]]
             self.guardar_estado()
             self.pintar_pronostico()
 
@@ -1203,6 +1226,9 @@ class CropDataApp(MDApp):
             linea([ficha(t, m == self.modo_tabla, lambda m=m: modo(m), ic) for m, (t, ic) in self.MODOS.items()]),
             linea([ficha(fuentes.MODELOS[k][0], k == self.modelo_pron and self.modo_tabla != "comparar", lambda k=k: modelo(k)) for k in ks] +
                   [ficha("meteoblue", False, self.abrir_modelos)]),
+            linea([ficha({"st": "Sens.", "dv": "Dirección", "t": "Temp."}.get(k, n), k in self.filas_tabla,
+                         lambda k=k: self.alternar_fila(k), "check" if k in self.filas_tabla else "plus")
+                   for k, n, *_ in TablaHoras.OPCIONALES]),
             linea([ficha("Cada 1 h", self.paso == 1, lambda: self.elegir_paso(1)), ficha("Cada 3 h", self.paso == 3, lambda: self.elegir_paso(3)),
                    ficha("Resumen de 7 días", False, self.abrir_semana, "table")]),
             texto(nota, 10.5, (1, 1, 1, .85)), sep=2, padding=(dp(8), dp(2), dp(8), dp(8)), md_bg_color=G.PRIMARIO)

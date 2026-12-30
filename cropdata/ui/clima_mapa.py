@@ -9,11 +9,13 @@ from datetime import datetime, timedelta
 from math import cos, radians, sin, sqrt
 
 from kivy.clock import Clock
-from kivy.graphics import Color, Line, Mesh, Rectangle, RoundedRectangle, Triangle
+from kivy.graphics import (Color, Line, Mesh, Rectangle, RoundedRectangle, StencilPop, StencilPush, StencilUnUse,
+                           StencilUse, Triangle)
 from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.uix.widget import Widget
-from kivy_garden.mapview import MapLayer, MapView
+from kivy_garden.mapview import MapSource
+from kivy_garden.mapview.downloader import Downloader
 
 from ..modelo import fmt
 from . import graficos as G
@@ -39,6 +41,54 @@ DIA = "DOM LUN MAR MIÉ JUE VIE SÁB".split()  # strftime %w
 MESES = "ene feb mar abr may jun jul ago sep oct nov dic".split()
 
 
+class FuenteNoche(MapSource):
+    """Teselas de Esri armadas en una sola imagen: mapa gris oscuro semitransparente con nombres encima.
+
+    La capa de color se dibuja detrás del mapa y se ve a través del gris; los nombres, límites y lagos
+    quedan nítidos arriba. Un solo mapa: los nombres no pueden desalinearse al hacer zoom.
+    """
+    ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_%s/MapServer/tile/{z}/{y}/{x}"
+    OPACIDAD = .42  # cuánto del gris tapa la capa de color
+
+    def __init__(self, **k):
+        super().__init__(url=self.ESRI % "Base", cache_key="cropdata_noche", image_ext="png", max_zoom=16, attribution="", **k)
+
+    def componer(self, z, x, y, archivo):
+        import io
+        import requests
+        from PIL import Image
+        bajar = lambda capa: Image.open(io.BytesIO(requests.get(
+            (self.ESRI % capa).format(z=z, x=x, y=y), headers={"User-agent": "CropData"}, timeout=10).content))
+        base = bajar("Base").convert("RGBA")
+        base.putalpha(int(255 * self.OPACIDAD))
+        base.alpha_composite(bajar("Reference").convert("RGBA"))
+        base.save(archivo)
+
+
+_original = Downloader._load_tile
+
+
+def _cargar(self, tile):
+    """Igual que el de mapview, pero arma las teselas de FuenteNoche."""
+    ms = tile.map_source
+    if not hasattr(ms, "componer"):
+        return _original(self, tile)
+    import os
+    if tile.state == "done":
+        return
+    if os.path.exists(tile.cache_fn):
+        return tile.set_source, (tile.cache_fn,)
+    try:
+        ms.componer(tile.zoom, tile.tile_x, ms.get_row_count(tile.zoom) - tile.tile_y - 1, tile.cache_fn)
+    except Exception as e:  # sin red o respuesta rara: la tesela se vuelve a pedir al mover el mapa
+        print("Tesela no disponible:", repr(e))
+        return
+    return tile.set_source, (tile.cache_fn,)
+
+
+Downloader._load_tile = _cargar
+
+
 def color_de(capa, v):
     tr = CAPAS[capa][3]
     if v <= tr[0][0]:
@@ -59,27 +109,55 @@ def bilineal(m, fy, fx):
     return (m[i][j] * (1 - a) * (1 - b) + m[i][j + 1] * (1 - a) * b + m[i + 1][j] * a * (1 - b) + m[i + 1][j + 1] * a * b)
 
 
-class CapaClima(MapLayer):
-    """Capa de color y partículas, sobre el mapa base y bajo los rótulos."""
+def recortar(w):
+    """Limita el dibujo de w a un rectángulo (lo que se asoma fuera del mapa taparía la barra de búsqueda)."""
+    with w.canvas.before:
+        StencilPush()
+        a = Rectangle()
+        StencilUse()
+    with w.canvas.after:
+        StencilUnUse()
+        b = Rectangle()
+        StencilPop()
+    return a, b
 
-    SUB = 8  # subdivisiones por celda de la grilla en la textura
+
+class Particulas(Widget):
+    """Lienzo de las partículas, encima del mapa."""
 
     def __init__(self, **k):
         super().__init__(**k)
-        self.grilla, self.capa, self.hora, self.particulas_on = None, "vv", 0, True
-        self.rect, self._tex, self._clave, self._uv = None, None, None, None
-        self.parts = []
-        with self.canvas:
-            self.c_fondo = Color(1, 1, 1, .62)
-            self.g_fondo = Rectangle()
-            self.c_partes = [Color(1, 1, 1, a) for a in (.12, .25, .4, .58, .8)]
+        self.recorte = recortar(self)
         self.mallas = []
-        for c in self.c_partes:
-            self.canvas.add(c)
+        for a in (.12, .25, .4, .58, .8):
+            self.canvas.add(Color(1, 1, 1, a))
             m = Mesh(mode="triangles")
             self.canvas.add(m)
             self.mallas.append(m)
+
+
+class CapaClima(Widget):
+    """Capa de color detrás del mapa y partículas encima. Sigue la vista del mapa que se le indica."""
+
+    SUB = 8  # subdivisiones por celda de la grilla en la textura
+
+    def __init__(self, mapa, **k):
+        super().__init__(**k)
+        self.parent_mapa = mapa
+        self.grilla, self.capa, self.hora, self.particulas_on = None, "vv", 0, True
+        self.rect, self._tex, self._clave, self._uv = None, None, None, None
+        self.parts = []
+        self.recorte = recortar(self)
+        with self.canvas:
+            Color(.13, .14, .16, 1)  # fuera de la grilla
+            self.g_vacio = Rectangle()
+            self.c_fondo = Color(1, 1, 1, 1)
+            self.g_fondo = Rectangle()
+        self.encima = Particulas()
+        self.mallas = self.encima.mallas
         self._ev = None
+        mapa.bind(on_map_relocated=lambda *_: self.reposition(), size=lambda *_: self.reposition(),
+                  pos=lambda *_: self.reposition())
 
     # --- datos ---------------------------------------------------------------
     def poner(self, grilla, capa=None, hora=None):
@@ -138,8 +216,11 @@ class CapaClima(MapLayer):
 
     # --- dibujo --------------------------------------------------------------
     def reposition(self):
-        mv = self.parent
-        if not mv or not self.grilla:
+        mv = self.parent_mapa
+        self.g_vacio.pos, self.g_vacio.size = mv.pos, mv.size
+        for r in (*self.recorte, *self.encima.recorte):
+            r.pos, r.size = mv.pos, mv.size
+        if not self.grilla:
             self.g_fondo.size = (0, 0)
             for m in self.mallas:
                 m.indices = []
@@ -169,7 +250,7 @@ class CapaClima(MapLayer):
                 m.indices = []
 
     def _paso(self, dt):
-        mv = self.parent
+        mv = self.parent_mapa
         if not (mv and self.rect and self.grilla and self.particulas_on and self.rect[2] > 1):
             for m in self.mallas:
                 m.indices = []
@@ -218,42 +299,6 @@ class CapaClima(MapLayer):
             else:
                 m.indices = []
 
-    def unload(self):
-        self.animar(False)
-
-
-class Rotulos(MapView):
-    """Nombres y límites sobre la capa de color. Copia la vista de otro mapa y no recibe toques."""
-
-    def __init__(self, base, fuente, **k):
-        super().__init__(lat=base.lat, lon=base.lon, zoom=base.zoom, **k)
-        self.background_color = (0, 0, 0, 0)
-        self.map_source = fuente
-        self.base, self._k = base, None
-        base.bind(on_map_relocated=lambda *_: self.copiar())
-
-    def copiar(self):
-        b = self.base
-        k = (b.delta_x, b.delta_y, b._zoom, tuple(b._scatter.transform.get()), tuple(b.size))
-        if k == self._k:
-            return
-        self._k = k
-        if self._zoom != b._zoom:
-            self._zoom = b._zoom
-            self.zoom = b.zoom
-        self.delta_x, self.delta_y = b.delta_x, b.delta_y
-        self._scatter.transform = b._scatter.transform
-        self._invalid_scale = True
-        self.trigger_update(True)
-
-    def on_touch_down(self, t):
-        return False
-
-    def on_touch_move(self, t):
-        return False
-
-    def on_touch_up(self, t):
-        return False
 
 
 class Leyenda(Widget):
