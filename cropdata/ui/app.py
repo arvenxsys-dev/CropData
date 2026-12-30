@@ -28,7 +28,7 @@ from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
-from .clima_mapa import CAPAS as CAPAS_CLIMA, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
+from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -220,7 +220,7 @@ class CropDataApp(MDApp):
         self.detalle, self.grilla, self.hora_mapa, self.intento_grilla = True, None, None, None
         self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
-        self.var, self.resp, self.modelo_pron, self.capa = "gdd", "inicio", "ecmwf_ifs025", "Mapa"
+        self.var, self.resp, self.modelo_pron, self.estilo = "gdd", "inicio", "ecmwf_ifs025", "Mapa"
         self.contra, self.aviso, self.estado, self.hallados = PROM, "", "", []
         self.demo = json.loads((DATA / "malalhue.json").read_text(encoding="utf-8"))
         self.ndvi = json.loads((DATA / "ndvi.json").read_text())
@@ -700,7 +700,7 @@ class CropDataApp(MDApp):
         self.poner_capa("Mapa")
 
     def poner_capa(self, n):
-        self.capa = n
+        self.estilo = n  # estilo del mapa de lugares (self.capa es la capa del tiempo)
         serv, clave = CAPAS[n]
         self.mapa.map_source = MapSource(url=ESRI % serv, cache_key="esri_" + clave, image_ext="jpg", max_zoom=17,
                                          cache_dir=str(self.dir / "mapas"),
@@ -718,7 +718,7 @@ class CropDataApp(MDApp):
         self.arriba.clear_widgets()
         self.arriba.add_widget(self.fila([
             self.boton("Volver", False, self.mv.dismiss, icono="arrow-left"),
-            *[self.boton(c, c == self.capa, lambda c=c: self.poner_capa(c)) for c in CAPAS]]))
+            *[self.boton(c, c == self.estilo, lambda c=c: self.poner_capa(c)) for c in CAPAS]]))
         if self.campo.parent:
             self.campo.parent.remove_widget(self.campo)
         self.arriba.add_widget(self.campo)
@@ -1009,8 +1009,9 @@ class CropDataApp(MDApp):
         self.mapa_p = Mapa(self.marcar_en_pronostico, lat=self.demo["lat"], lon=self.demo["lon"], zoom=10,
                            cache_dir=str(self.dir / "mapas"), size_hint=(1, 1))
         self.mapa_p.map_source = FuenteNoche(cache_dir=str(self.dir / "mapas"))
-        self.mapa_p.background_color = (0, 0, 0, 0)  # la capa de color va detrás y se ve a través del mapa
+        self.mapa_p.background_color = (.16, .16, .17, 1)
         self.capa = CapaClima(self.mapa_p)
+        self.mapa_p.add_layer(self.capa)
         self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
         self.mapa_p.add_marker(self.pin_p)
         self.capas_btn = MDBoxLayout(orientation="vertical", size_hint=(None, None), width=dp(52), adaptive_height=True,
@@ -1034,7 +1035,7 @@ class CropDataApp(MDApp):
         self.mapa_p.bind(size=lambda m, _: Clock.schedule_once(lambda *_: (m.center_on(*self.centro_mapa), m.trigger_update(True)), 0))
         credito = MDLabel(text="Mapas © Esri. Pronóstico: Open-Meteo", theme_font_size="Custom", font_size="9sp", theme_text_color="Custom",
                           text_color=(1, 1, 1, .7), adaptive_size=True, pos_hint={"x": .02, "top": .99})
-        for w in (self.capa, self.mapa_p, self.capa.encima, self.capas_btn, self.insignia, credito):
+        for w in (self.mapa_p, self.capa.encima, self.capas_btn, self.insignia, credito):
             self.zona_mapa.add_widget(w)
         self.pron_abajo = MDBoxLayout(orientation="vertical", adaptive_height=True)
         for w in (arriba, self.zona_mapa, self.pron_abajo):
@@ -1158,7 +1159,7 @@ class CropDataApp(MDApp):
         g = self.grilla if self.grilla and self.grilla.get("modelo") == self.modelo_pron else None
         self.capa.particulas_on = self.particulas
         self.capa.poner(g, self.capa_mapa, self.hora_mapa)
-        self.capa.c_fondo.a = 1 if g else 0
+        self.capa.c_fondo.a = ALFA if g else 0
         self.capas_btn.clear_widgets()
         capas = (("vv", "weather-windy"), ("t", "thermometer"), ("pp", "weather-pouring"), ("nu", "weather-cloudy"))
         for k, ic in capas:  # plegados: solo la capa en uso

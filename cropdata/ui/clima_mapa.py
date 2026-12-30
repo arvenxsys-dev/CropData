@@ -14,7 +14,7 @@ from kivy.graphics import (Color, Line, Mesh, Rectangle, RoundedRectangle, Stenc
 from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.uix.widget import Widget
-from kivy_garden.mapview import MapSource
+from kivy_garden.mapview import MapLayer, MapSource
 from kivy_garden.mapview.downloader import Downloader
 
 from ..modelo import fmt
@@ -42,16 +42,14 @@ MESES = "ene feb mar abr may jun jul ago sep oct nov dic".split()
 
 
 class FuenteNoche(MapSource):
-    """Teselas de Esri armadas en una sola imagen: mapa gris oscuro semitransparente con nombres encima.
+    """Teselas de Esri armadas en una sola imagen: mapa gris oscuro con los nombres y límites integrados.
 
-    La capa de color se dibuja detrás del mapa y se ve a través del gris; los nombres, límites y lagos
-    quedan nítidos arriba. Un solo mapa: los nombres no pueden desalinearse al hacer zoom.
+    Un solo mapa: los nombres no pueden desalinearse al hacer zoom. La capa de color va encima, semitransparente.
     """
     ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_%s/MapServer/tile/{z}/{y}/{x}"
-    OPACIDAD = .42  # cuánto del gris tapa la capa de color
 
     def __init__(self, **k):
-        super().__init__(url=self.ESRI % "Base", cache_key="cropdata_noche", image_ext="png", max_zoom=16, attribution="", **k)
+        super().__init__(url=self.ESRI % "Base", cache_key="cropdata_noche2", image_ext="png", max_zoom=16, attribution="", **k)
 
     def componer(self, z, x, y, archivo):
         import io
@@ -60,8 +58,8 @@ class FuenteNoche(MapSource):
         bajar = lambda capa: Image.open(io.BytesIO(requests.get(
             (self.ESRI % capa).format(z=z, x=x, y=y), headers={"User-agent": "CropData"}, timeout=10).content))
         base = bajar("Base").convert("RGBA")
-        base.putalpha(int(255 * self.OPACIDAD))
         base.alpha_composite(bajar("Reference").convert("RGBA"))
+        base = base.convert("RGB")
         base.save(archivo)
 
 
@@ -137,6 +135,9 @@ def recortar(w):
     return a, b
 
 
+ALFA = .6  # cuánto tapa la capa de color al mapa
+
+
 class Particulas(Widget):
     """Lienzo de las partículas, encima del mapa."""
 
@@ -151,8 +152,8 @@ class Particulas(Widget):
             self.mallas.append(m)
 
 
-class CapaClima(Widget):
-    """Capa de color detrás del mapa y partículas encima. Sigue la vista del mapa que se le indica."""
+class CapaClima(MapLayer):
+    """Capa de color dentro del mapa (encima de las teselas) y partículas en un widget aparte, encima de todo."""
 
     SUB = 8  # subdivisiones por celda de la grilla en la textura
 
@@ -163,9 +164,7 @@ class CapaClima(Widget):
         self.rect, self._tex, self._clave, self._uv = None, None, None, None
         self.parts = []
         with self.canvas:
-            Color(.13, .14, .16, 1)  # fuera de la grilla
-            self.g_vacio = Rectangle()
-            self.c_fondo = Color(1, 1, 1, 1)
+            self.c_fondo = Color(1, 1, 1, ALFA)
             self.g_fondo = Rectangle()
         self.encima = Particulas()
         self.mallas = self.encima.mallas
@@ -231,7 +230,6 @@ class CapaClima(Widget):
     # --- dibujo --------------------------------------------------------------
     def reposition(self):
         mv = self.parent_mapa
-        self.g_vacio.pos, self.g_vacio.size = mv.pos, mv.size
         for r in self.encima.recorte:
             r.pos, r.size = mv.pos, mv.size
         if not self.grilla:
@@ -263,6 +261,9 @@ class CapaClima(Widget):
             ax, ay = self.rect[2] / viejo[2], self.rect[3] / viejo[3]
             for p in self.parts:
                 p[0] = [(x0 + (x - viejo[0]) * ax, y0 + (y - viejo[1]) * ay) for x, y in p[0]]
+
+    def unload(self):
+        pass
 
     def animar(self, si):
         if si and not self._ev:
