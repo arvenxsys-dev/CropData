@@ -6,6 +6,7 @@ mkdir -p prueba
 adb install -r "$APK" || exit 1
 adb shell settings put global hide_error_dialogs 1  # avisos del emulador que tapan la app
 adb logcat -c
+COLOR_MAL=0
 adb logcat -G 16M || true
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 
@@ -66,7 +67,7 @@ estres() {
   adb shell dumpsys meminfo "$PKG" | grep -E "TOTAL PSS|TOTAL:" | head -1 | sed "s/^/MEMORIA $1 /"
   if [ -n "$antes" ] && [ "$antes" = "$despues" ]; then echo "ESTRES $1: resiste"; else echo "ESTRES $1: SE CERRÓ (pid $antes -> $despues)"; ESTRES_MAL=1; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30; fi
 }
-ESTRES_MAL=0
+ESTRES_MAL=0; COLOR_MAL=${COLOR_MAL:-0}
 estres "lugar nuevo"; estres "segunda vuelta"
 adb shell am force-stop "$PKG"; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30
 estres "recien abierta"; foto final
@@ -88,5 +89,5 @@ adb logcat -d > prueba/logcat.txt
 echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:" prueba/logcat.txt | grep -v extracting | tail -150
 [ -n "$VIVO" ] && echo "RESULTADO: la app sigue abierta (pid $VIVO)" || { echo "RESULTADO: la app se cerró"; exit 1; }
 grep -E " python +:.*Traceback" prueba/logcat.txt | grep -v mtdev && echo "AVISO: hubo trazas de error"
-[ -n "$COLOR_MAL" ] && echo "COLOR: el mapa del tiempo quedó gris"
-exit $(( ESTRES_MAL || ${COLOR_MAL:-0} ))
+[ "$COLOR_MAL" = 1 ] && echo "COLOR: el mapa del tiempo quedó gris"
+exit $(( ESTRES_MAL || COLOR_MAL ))
