@@ -32,15 +32,15 @@ tocar() {  # coordenadas en milésimas de la pantalla
   adb shell input tap $((W * $1 / 1000)) $((H * $2 / 1000)); sleep "$3"
 }
 sleep 45; foto inicio
-tocar 300 940 5; foto clima
-tocar 500 940 5; foto pronostico
+tocar 300 940 9; foto clima
+tocar 500 940 9; tocar 500 940 6; foto pronostico  # dos toques: el primero puede caer durante un cambio de pestaña
 echo "=== errores al abrir Pronóstico"; adb logcat -d | grep -E " python +:" | grep -A25 "Traceback" | grep -v mtdev | cut -c30-260 | head -60
-tocar 700 940 5; foto ndvi
-tocar 900 940 5; foto cosecha
+tocar 700 940 9; foto ndvi
+tocar 900 940 9; foto cosecha
 tocar 270 75 12; foto mapa
 tocar 500 480 4; foto punto      # elige otro punto del mapa
 tocar 500 935 30; foto analisis  # "Analizar este lugar": baja clima y pronóstico
-tocar 500 940 5; foto pronostico2
+tocar 500 940 9; tocar 500 940 6; foto pronostico2
 adb shell input swipe 950 1800 450 1800 300; sleep 3; foto horas  # deslizar las horas
 tocar 700 888 3; foto modelos  # despliega las opciones de la barra
 tocar 700 888 2                   # vuelve a plegar las opciones
