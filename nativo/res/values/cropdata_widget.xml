@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cropdata_widget_desc">Temperatura, lluvia y viento de las próximas horas</string>
+</resources>

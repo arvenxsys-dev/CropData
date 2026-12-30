@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1"
+    android:orientation="vertical"
+    android:gravity="center_horizontal">
+    <TextView android:id="@+id/c_hora" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#B3FFFFFF" android:textSize="10sp" android:singleLine="true" />
+    <TextView android:id="@+id/c_icono" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#FFFFFF" android:textSize="17sp" />
+    <TextView android:id="@+id/c_temp" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
+    <TextView android:id="@+id/c_lluvia" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#64B5F6" android:textSize="11sp" />
+    <TextView android:id="@+id/c_viento" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#A5D6A7" android:textSize="11sp" />
+</LinearLayout>

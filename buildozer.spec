@@ -31,6 +31,10 @@ android.accept_sdk_license = True
 # Deben existir aquí para que el flujo de GitHub pueda cambiarlas con variables APP_ANDROID_*.
 android.sdk_path =
 android.skip_update = False
+# Widget de pantalla de inicio (Java nativo, recursos y su registro en el manifiesto)
+android.add_src = nativo/java
+android.add_resources = nativo/res
+p4a.hook = tools/p4a_widget.py
 p4a.branch = v2026.05.09
 
 [buildozer]

@@ -24,7 +24,7 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
-from .. import diagnostico, fuentes, indicadores as I
+from .. import diagnostico, widget, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
@@ -189,6 +189,7 @@ class CropDataApp(MDApp):
     def build(self):
         self.theme_cls.theme_style = "Light"
         self.dir = Path(self.user_data_dir)
+        Clock.schedule_once(lambda *_: widget.probar(str(self.dir)), 25)  # solo actúa en la prueba del emulador
         self.informe = diagnostico.iniciar(self.dir)
         ExceptionManager.add_handler(Resguardo())
         self.cambio, self.pintado = 0, {}  # evita rehacer una pestaña si nada cambió
@@ -392,6 +393,17 @@ class CropDataApp(MDApp):
             "estilo_p": self.estilo_p, "altura": self.altura, "altura_elegida": True,
             "ciclo": self.ciclo, "alcance": self.alcance, "acum_lluvia": self.acum_lluvia,
             "lugar": self.archivo("lugar", self.lugar)})
+        self.avisar_widget()
+
+    def avisar_widget(self, siempre=False):
+        """El widget de Android se actualiza si cambió el lugar, el modelo, la altura o el paso (o si llegó pronóstico)."""
+        l = getattr(self, "lugar", None)
+        if not l:
+            return
+        k = (round(l["lat"], 4), round(l["lon"], 4), self.modelo_pron, self.altura, self.paso)
+        if siempre or k != getattr(self, "_widget", None):
+            self._widget = k
+            widget.avisar(l, self.modelo_pron, fuentes.MODELOS.get(self.modelo_pron, ("",))[0], self.altura, self.paso)
 
     def elegir_tema(self, t):
         self.tema = t
@@ -829,6 +841,7 @@ class CropDataApp(MDApp):
             if r and r["modelos"]:
                 self.escribir(self.archivo("pron", lugar), r)
                 self.poner_pron(r)
+                self.avisar_widget(True)
             self.pintar()
         alt = self.altura
         self.en_hilo(lambda: fuentes.pronostico(lugar["lat"], lugar["lon"], alt), listo)

@@ -69,8 +69,18 @@ estres() {
 }
 ESTRES_MAL=0; COLOR_MAL=${COLOR_MAL:-0}
 estres "lugar nuevo"; estres "segunda vuelta"
+adb shell run-as "$PKG" touch files/probar_widget || echo "WIDGET: no se pudo marcar la prueba"
 adb shell am force-stop "$PKG"; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 30
 estres "recien abierta"; foto final
+echo "=== widget"
+adb shell dumpsys appwidget | grep -i "cl.arvenx.cropdata" | head -3 | sed 's/^/WIDGET registrado: /' || true
+adb shell dumpsys appwidget | grep -qi "cropdata/.CropWidget\|cropdata.CropWidget" || { echo "WIDGET: Android no lo registró"; WIDGET_MAL=1; }
+adb logcat -d | grep -E "WIDGET|CropWidget" | tail -5
+adb exec-out run-as "$PKG" cat files/widget.png > prueba/widget.png 2>/dev/null || true
+if python3 -c "import sys; from PIL import Image; Image.open('prueba/widget.png').verify()" 2>/dev/null; then
+  python3 -c "from PIL import Image; i = Image.open('prueba/widget.png').convert('RGB'); i.thumbnail((720, 400)); i.save('prueba/widget.jpg', quality=80)"
+  echo "FOTO widget $(base64 -w0 prueba/widget.jpg)"
+else echo "WIDGET: no se dibujó"; WIDGET_MAL=1; fi
 echo "=== cierre del sistema"; adb logcat -d -b crash | tail -120
 adb shell dumpsys activity exit-info "$PKG" 2>/dev/null | grep -E "reason=|description=|pss=|timestamp=" | head -12
 
@@ -90,4 +100,4 @@ echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:
 [ -n "$VIVO" ] && echo "RESULTADO: la app sigue abierta (pid $VIVO)" || { echo "RESULTADO: la app se cerró"; exit 1; }
 grep -E " python +:.*Traceback" prueba/logcat.txt | grep -v mtdev && echo "AVISO: hubo trazas de error"
 [ "$COLOR_MAL" = 1 ] && echo "COLOR: el mapa del tiempo quedó gris"
-exit $(( ESTRES_MAL || COLOR_MAL ))
+exit $(( ESTRES_MAL || COLOR_MAL || ${WIDGET_MAL:-0} ))
