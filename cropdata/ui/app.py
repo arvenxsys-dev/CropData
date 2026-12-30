@@ -28,7 +28,7 @@ from .. import diagnostico, widget, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
-from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, ESTILOS, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
+from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, ESTILOS, CapaClima, FuenteNoche, Rotulos, Leyenda, LineaTiempo, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -1032,6 +1032,9 @@ class CropDataApp(MDApp):
         self.mapa_p.background_color = (.16, .16, .17, 1)
         self.capa = CapaClima(self.mapa_p)
         self.mapa_p.add_layer(self.capa)
+        self.rotulos = Rotulos(self.mapa_p, str(self.dir / "mapas"))  # nombres nítidos encima de los colores
+        self.mapa_p.add_layer(self.rotulos)
+        self.rotulos.usar(ESTILOS[self.estilo_p][2])
         self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
         self.mapa_p.add_marker(self.pin_p)
         self.capas_btn = MDBoxLayout(orientation="vertical", size_hint=(None, None), width=dp(52), adaptive_height=True,
@@ -1080,6 +1083,7 @@ class CropDataApp(MDApp):
     def centrar_mapa(self, l):
         self.centro_mapa = l["lat"], l["lon"]
         self.mapa_p.center_on(*self.centro_mapa)
+        self.mapa_p.trigger_update(True)
 
     def marcar_en_pronostico(self, lat, lon):
         self.pendiente = True
@@ -1165,10 +1169,18 @@ class CropDataApp(MDApp):
         n = self.archivo(f"grilla_{mod}", self.lugar)
         g = self.leer(n, None) or (json.loads((DATA / "grilla.json").read_text()) if self.es_demo and mod == "ecmwf_ifs" else None)
         otra_altura = bool(g) and g.get("altura", "lugar") != self.altura  # se muestra mientras llega la nueva
+        na = self.archivo(f"grilla_amplia_{mod}", self.lugar)
+        ga = self.leer(na, None)
+        self.capa.poner_amplia(ga if ga and ga.get("modelo") == mod else None)
         if g and g is not self.grilla and g.get("modelo") == mod:
             self.poner_grilla(g)
             self.pintar_mapa_clima()
+        if ga and g and not otra_altura and ga.get("emitido", "")[:13] < g.get("emitido", "")[:13]:
+            ga = None  # la amplia quedó más vieja que la fina: se baja de nuevo
         viejo = not g or otra_altura or fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(g["emitido"]) > timedelta(hours=3)
+        if not viejo and not ga and self.intento_grilla != (na, datetime.now().strftime("%H%M")[:3]):
+            self.intento_grilla = (na, datetime.now().strftime("%H%M")[:3])
+            self.bajar_amplia(self.lugar, mod)
         if not viejo or self.intento_grilla == (n, datetime.now().strftime("%H%M")[:3]):
             return
         self.intento_grilla = (n, datetime.now().strftime("%H%M")[:3])  # a lo más un intento cada 10 minutos
@@ -1179,8 +1191,19 @@ class CropDataApp(MDApp):
                 self.escribir(n, r)
                 self.poner_grilla(r)
                 self.pintar_pronostico() if self.sm.current == "Pronóstico" else None
+                self.bajar_amplia(lugar, mod)  # después de la fina, para no pedir todo de golpe
         alt = self.altura
         self.en_hilo(lambda: fuentes.grilla(lugar["lat"], lugar["lon"], mod, alt), listo)
+
+    def bajar_amplia(self, lugar, mod):
+        """Grilla gruesa de unos 1.000 km: colores y viento al alejar el zoom."""
+        na, alt = self.archivo(f"grilla_amplia_{mod}", lugar), self.altura
+
+        def listo(r, e):
+            if r and lugar is self.lugar and self.modelo_pron == mod:
+                self.escribir(na, r)
+                self.capa.poner_amplia(r)
+        self.en_hilo(lambda: fuentes.grilla(lugar["lat"], lugar["lon"], mod, alt, amplia=True), listo)
 
     def pintar_mapa_clima(self):
         """Capa de color, botones de capas, leyenda y línea de tiempo (esta última solo con el detalle cerrado)."""
@@ -1286,6 +1309,7 @@ class CropDataApp(MDApp):
             self.estilo_p = k
             self.guardar_estado()
             self.mapa_p.map_source = FuenteNoche(k, cache_dir=str(self.dir / "mapas"))
+            self.rotulos.usar(ESTILOS[k][2])
             self.mapa_p.trigger_update(True)
             self.pintar_mapa_clima()
         filas = [caja(self.boton(n, k == self.estilo_p, lambda k=k: elegir(k)), texto(notas[k], 12, G.SUAVE), sep=2)

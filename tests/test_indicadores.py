@@ -142,6 +142,18 @@ class DatosDemo(unittest.TestCase):
         with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):
             fuentes.clima(-39, -72)
 
+    def test_altura_por_punto_en_grilla(self):
+        """Open-Meteo responde 400 si en una consulta de varios puntos hay una sola altura."""
+        visto = {}
+        with mock.patch.object(fuentes, "_get", side_effect=lambda *a, **k: visto.update(k) or (_ for _ in ()).throw(RuntimeError)):
+            with self.assertRaises(RuntimeError):
+                fuentes.grilla(-39.5, -72.5, "ecmwf_ifs", "modelo")
+        self.assertEqual(visto["elevation"].split(","), ["nan"] * fuentes.GRILLA_N ** 2)
+        with mock.patch.object(fuentes, "_get", side_effect=lambda *a, **k: visto.update(k) or (_ for _ in ()).throw(RuntimeError)):
+            with self.assertRaises(RuntimeError):
+                fuentes.pronostico(-39.5, -72.5, "modelo")
+        self.assertEqual(visto["elevation"], "nan")
+
     def test_temporada_a_eleccion(self):
         try:
             I.fijar_ciclo(1, 12)

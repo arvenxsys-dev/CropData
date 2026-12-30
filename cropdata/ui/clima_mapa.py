@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 from math import cos, radians, sin, sqrt
 
 from kivy.clock import Clock
-from kivy.graphics import (Color, Line, Mesh, Rectangle, RoundedRectangle, StencilPop, StencilPush, StencilUnUse,
-                           StencilUse, Triangle)
+from kivy.graphics import (Color, InstructionGroup, Line, MatrixInstruction, Mesh, PopMatrix, PushMatrix, Rectangle,
+                           RoundedRectangle, StencilPop, StencilPush, StencilUnUse, StencilUse, Triangle)
 from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.uix.widget import Widget
@@ -53,15 +53,12 @@ ESTILOS = {
 
 
 class FuenteNoche(MapSource):
-    """Teselas de Esri armadas en una sola imagen: mapa base con los nombres y límites integrados.
-
-    Un solo mapa: los nombres no pueden desalinearse al hacer zoom. La capa de color va encima, semitransparente.
-    """
+    """Mapa base de Esri. Los nombres y límites van aparte, en Rotulos, para que queden nítidos sobre los colores."""
 
     def __init__(self, estilo="oscuro", **k):
         self.estilo = estilo if estilo in ESTILOS else "oscuro"
         _, self.base, self.rotulos = ESTILOS[self.estilo]
-        super().__init__(url=ESRI_SERV % self.base, cache_key="cropdata_" + self.estilo + "3", image_ext="png", max_zoom=16,
+        super().__init__(url=ESRI_SERV % self.base, cache_key="cropdata_" + self.estilo + "4", image_ext="png", max_zoom=16,
                          attribution="", **k)
 
     def componer(self, z, x, y, archivo):
@@ -70,9 +67,7 @@ class FuenteNoche(MapSource):
         from PIL import Image
         bajar = lambda serv: Image.open(io.BytesIO(requests.get(
             (ESRI_SERV % serv).format(z=z, x=x, y=y), headers={"User-agent": "CropData"}, timeout=10).content))
-        base = bajar(self.base).convert("RGBA")
-        if self.rotulos:
-            base.alpha_composite(bajar(self.rotulos).convert("RGBA"))
+        base = bajar(self.base)  # los nombres van en otra capa, encima de los colores (Rotulos)
         import os
         tmp = f"{archivo}.{os.getpid()}.{id(base)}.png"  # se escribe aparte y se renombra: nadie lee un archivo a medias
         base.convert("RGB").save(tmp)
@@ -119,6 +114,7 @@ def _poner(tile, size, datos):
 
 
 Downloader._load_tile = _cargar
+Downloader.MAX_WORKERS = 10  # Esri responde bien en paralelo; con 5 el mapa tardaba al alejar el zoom
 
 
 def color_de(capa, v):
@@ -180,9 +176,13 @@ class CapaClima(MapLayer):
         super().__init__(**k)
         self.parent_mapa = mapa
         self.grilla, self.capa, self.hora, self.particulas_on = None, "vv", 0, True
-        self.rect, self._tex, self._clave, self._uv = None, None, None, None
+        self.amplia = None  # grilla gruesa de toda la región, debajo de la fina: se ve al alejar el zoom
+        self.rect, self.rect_a, self._uv, self._uv_a = None, None, None, None
+        self._tex, self._clave = {}, {}
         self.parts = []
         with self.canvas:
+            self.c_amplia = Color(1, 1, 1, 0)
+            self.g_amplia = Rectangle()
             self.c_fondo = Color(1, 1, 1, ALFA)
             self.g_fondo = Rectangle()
         self.encima = Particulas()
@@ -192,13 +192,28 @@ class CapaClima(MapLayer):
                   pos=lambda *_: self.reposition())
 
     # --- datos ---------------------------------------------------------------
+    def poner_amplia(self, g):
+        self.amplia = g if g and g.get("horas", {}).get("vv") else None
+        self.c_amplia.a = ALFA if self.amplia else 0
+        self._uv_a = None
+        self.reposition()
+
+    def hora_amplia(self):
+        """Hora de la grilla amplia que corresponde a la hora mostrada."""
+        if not (self.amplia and self.grilla):
+            return None
+        from datetime import datetime
+        d = int((datetime.fromisoformat(self.grilla["inicio"]) - datetime.fromisoformat(self.amplia["inicio"])).total_seconds() // 3600)
+        h = self.hora + d
+        return h if 0 <= h < len(self.amplia["horas"]["vv"]) else None
+
     def poner(self, grilla, capa=None, hora=None):
         self.grilla = grilla
         if capa:
             self.capa = capa
         if hora is not None:
             self.hora = max(0, min(self.n_horas - 1, hora)) if grilla else 0
-        self._uv = None
+        self._uv = self._uv_a = None
         self.parts = []
         self.reposition()
 
@@ -220,62 +235,108 @@ class CapaClima(MapLayer):
             return None
         return bilineal(self.campo(CAPAS[capa or self.capa][2]), fy, fx)
 
+    @staticmethod
+    def _uv_de(g, h):
+        vv, dv = g["horas"]["vv"][h], g["horas"]["dv"][h]
+        u = [[-v / 3.6 * sin(radians(d)) for v, d in zip(a, b)] for a, b in zip(vv, dv)]
+        w = [[-v / 3.6 * cos(radians(d)) for v, d in zip(a, b)] for a, b in zip(vv, dv)]
+        return u, w
+
     def viento(self):
         """Componentes (este, norte) en m/s, por celda, de la hora actual."""
         if self._uv is None:
-            vv, dv = self.campo("vv"), self.campo("dv")
-            u = [[-v / 3.6 * sin(radians(d)) for v, d in zip(a, b)] for a, b in zip(vv, dv)]
-            w = [[-v / 3.6 * cos(radians(d)) for v, d in zip(a, b)] for a, b in zip(vv, dv)]
-            self._uv = u, w
+            self._uv = self._uv_de(self.grilla, self.hora)
         return self._uv
 
-    def textura(self):
-        k = (self.capa, self.hora, id(self.grilla))
-        if k != self._clave:
-            m = self.campo(CAPAS[self.capa][2])
+    def viento_amplio(self):
+        h = self.hora_amplia()
+        if h is None:
+            return None
+        if self._uv_a is None:
+            self._uv_a = self._uv_de(self.amplia, h)
+        return self._uv_a
+
+    def textura(self, cual="fina"):
+        """Textura de colores. Con las dos grillas, la fina se desvanece en su orilla y la amplia deja un hueco
+        debajo de ella, así no se nota el recuadro de la zona fina."""
+        g, h = (self.grilla, self.hora) if cual == "fina" else (self.amplia, self.hora_amplia())
+        doble = bool(self.grilla and self.amplia and self.hora_amplia() is not None)
+        k = (self.capa, h, id(g), doble)
+        if k != self._clave.get(cual):
+            m = g["horas"][CAPAS[self.capa][2]][h]
             n, c, s = len(m), len(m[0]), self.SUB
             H, W = (n - 1) * s + 1, (c - 1) * s + 1
+            alfa = self._alfa_fina(W, H, s) if cual == "fina" and doble else \
+                self._alfa_amplia(W, H, s) if cual == "amplia" and doble else None
             buf = bytearray()
             for y in range(H):
                 for x in range(W):
                     buf += bytes(color_de(self.capa, bilineal(m, y / s, x / s)))
-            if self._tex is None or self._tex.size != (W, H):
-                self._tex = Texture.create(size=(W, H), colorfmt="rgb")
-                self._tex.mag_filter = "linear"
-            self._tex.blit_buffer(bytes(buf), colorfmt="rgb", bufferfmt="ubyte")
-            self._clave = k
-        return self._tex
+                    buf.append(255 if alfa is None else alfa(x, y))
+            t = self._tex.get(cual)
+            if t is None or t.size != (W, H):
+                t = self._tex[cual] = Texture.create(size=(W, H), colorfmt="rgba")
+                t.mag_filter = "linear"
+            t.blit_buffer(bytes(buf), colorfmt="rgba", bufferfmt="ubyte")
+            self._clave[cual] = k
+        return self._tex[cual]
+
+    @staticmethod
+    def _rampa(d, ancho):
+        return int(255 * max(0.0, min(1.0, d / ancho)))
+
+    def _alfa_fina(self, W, H, s):
+        ancho = 1.5 * s  # una celda y media de transición
+        return lambda x, y: self._rampa(min(x, W - 1 - x, y, H - 1 - y), ancho)
+
+    def _alfa_amplia(self, W, H, s):
+        """Transparente bajo la zona fina, opaca fuera, con la misma transición."""
+        a, f = self.amplia, self.grilla
+        dla = (a["lats"][-1] - a["lats"][0]) / (len(a["lats"]) - 1)
+        dlo = (a["lons"][-1] - a["lons"][0]) / (len(a["lons"]) - 1)
+        px = lambda lo: (lo - a["lons"][0]) / dlo * s
+        py = lambda la: (la - a["lats"][0]) / dla * s
+        x0, x1, y0, y1 = px(f["lons"][0]), px(f["lons"][-1]), py(f["lats"][0]), py(f["lats"][-1])
+        ancho = 1.5 * s * (f["lons"][1] - f["lons"][0]) / dlo  # la transición de la fina, medida en la amplia
+        return lambda x, y: 255 - self._rampa(min(x - x0, x1 - x, y - y0, y1 - y), ancho)
+
+    @staticmethod
+    def _pintar(r, tex, x0, y0, x1, y1, mv):
+        """Rectángulo con la textura, recortado a mano al área del mapa (sin stencil: en Android fallaba)."""
+        r.texture = tex
+        mx, my, mw, mh = mv.x, mv.y, mv.width, mv.height
+        ax, bx = max(x0, mx), min(x1, mx + mw)
+        ay, by = max(y0, my), min(y1, my + mh)
+        if bx <= ax or by <= ay:
+            r.size = (0, 0)
+            return
+        w, h = x1 - x0, y1 - y0
+        u0, u1, v0, v1 = (ax - x0) / w, (bx - x0) / w, (ay - y0) / h, (by - y0) / h
+        r.pos, r.size = (ax, ay), (bx - ax, by - ay)
+        r.tex_coords = (u0, v0, u1, v0, u1, v1, u0, v1)
 
     # --- dibujo --------------------------------------------------------------
     def reposition(self):
         mv = self.parent_mapa
         for r in self.encima.recorte:
             r.pos, r.size = mv.pos, mv.size
+        z = mv.zoom
+        rect_de = lambda g: (lambda a, b: (a[0], a[1], b[0] - a[0], b[1] - a[1]))(
+            mv.get_window_xy_from(g["lats"][0], g["lons"][0], z), mv.get_window_xy_from(g["lats"][-1], g["lons"][-1], z))
+        if self.amplia and self.hora_amplia() is not None:
+            x0, y0, w, h = self.rect_a = rect_de(self.amplia)
+            self._pintar(self.g_amplia, self.textura("amplia"), x0, y0, x0 + w, y0 + h, mv)
+        else:
+            self.rect_a, self.g_amplia.size = None, (0, 0)
         if not self.grilla:
             self.g_fondo.size = (0, 0)
             for m in self.mallas:
                 m.indices = []
             return
-        g, z = self.grilla, mv.zoom
-        # media celda más allá de los puntos extremos: cada punto pinta su cuadro
-        la0, la1 = g["lats"][0], g["lats"][-1]
-        lo0, lo1 = g["lons"][0], g["lons"][-1]
-        x0, y0 = mv.get_window_xy_from(la0, lo0, z)
-        x1, y1 = mv.get_window_xy_from(la1, lo1, z)
         viejo = self.rect
-        self.rect = (x0, y0, x1 - x0, y1 - y0)
-        self.g_fondo.texture = self.textura()
-        # recorte a mano al área del mapa (sin stencil: en Android dejaba la capa sin dibujar)
-        mx, my, mw, mh = mv.x, mv.y, mv.width, mv.height
-        ax, bx = max(x0, mx), min(x1, mx + mw)
-        ay, by = max(y0, my), min(y1, my + mh)
-        if bx <= ax or by <= ay:
-            self.g_fondo.size = (0, 0)
-        else:
-            w, h = x1 - x0, y1 - y0
-            u0, u1, v0, v1 = (ax - x0) / w, (bx - x0) / w, (ay - y0) / h, (by - y0) / h
-            self.g_fondo.pos, self.g_fondo.size = (ax, ay), (bx - ax, by - ay)
-            self.g_fondo.tex_coords = (u0, v0, u1, v0, u1, v1, u0, v1)
+        x0, y0, w, h = self.rect = rect_de(self.grilla)
+        x1, y1 = x0 + w, y0 + h
+        self._pintar(self.g_fondo, self.textura(), x0, y0, x1, y1, mv)
         if viejo and viejo[2] and self.parts:  # mover las partículas con el mapa
             ax, ay = self.rect[2] / viejo[2], self.rect[3] / viejo[3]
             for p in self.parts:
@@ -300,12 +361,24 @@ class CapaClima(MapLayer):
                 m.indices = []
             return
         x0, y0, w, h = self.rect
-        vx0, vy0 = max(x0, mv.x), max(y0, mv.y)
-        vx1, vy1 = min(x0 + w, mv.right), min(y0 + h, mv.top)
+        ua = self.viento_amplio() if self.rect_a else None
+        zx0, zy0, zw, zh = self.rect_a if ua else self.rect  # zona donde nacen partículas
+        vx0, vy0 = max(zx0, mv.x), max(zy0, mv.y)
+        vx1, vy1 = min(zx0 + zw, mv.right), min(zy0 + zh, mv.top)
         if vx1 - vx0 < dp(20) or vy1 - vy0 < dp(20):
             return
         u, v = self.viento()
         nr, nc = len(u) - 1, len(u[0]) - 1
+        if ua:
+            ax0, ay0, aw, ah = self.rect_a
+            anr, anc = len(ua[0]) - 1, len(ua[0][0]) - 1
+
+        def muestra(x, y):  # viento en el punto: grilla fina si cae dentro, si no la amplia
+            if x0 <= x <= x0 + w and y0 <= y <= y0 + h:
+                fx, fy = (x - x0) / w * nc, (y - y0) / h * nr
+                return bilineal(u, fy, fx), bilineal(v, fy, fx)
+            fx, fy = (x - ax0) / aw * anc, (y - ay0) / ah * anr
+            return bilineal(ua[0], fy, fx), bilineal(ua[1], fy, fx)
         cuantas = int(min(380, (vx1 - vx0) * (vy1 - vy0) / dp(24) ** 2))
         while len(self.parts) < cuantas:
             self.parts.append([[(random.uniform(vx0, vx1), random.uniform(vy0, vy1))], random.randint(20, 90)])
@@ -317,12 +390,13 @@ class CapaClima(MapLayer):
         for p in self.parts:
             tr = p[0]
             x, y = tr[-1]
-            fx, fy = (x - x0) / w * nc, (y - y0) / h * nr
             p[1] -= 1
             if p[1] <= 0 or not (vx0 <= x <= vx1 and vy0 <= y <= vy1):
                 p[0], p[1] = [(random.uniform(vx0, vx1), random.uniform(vy0, vy1))], random.randint(30, 90)
                 continue
-            a, b = bilineal(u, fy, fx), bilineal(v, fy, fx)
+            if not ua and not (x0 <= x <= x0 + w and y0 <= y <= y0 + h):
+                continue
+            a, b = muestra(x, y)
             tr.append((x + a * k, y + b * k))
             if len(tr) > largo:
                 del tr[0]
@@ -343,6 +417,158 @@ class CapaClima(MapLayer):
             else:
                 m.indices = []
 
+
+
+class Rotulos(MapLayer):
+    """Nombres y límites encima de la capa de color, alineados con las teselas del mapa.
+
+    Copia la transformación del mapa (el mismo zoom y desplazamiento), así no puede quedar desfasada.
+    """
+
+    def __init__(self, mapa, carpeta, **k):
+        super().__init__(**k)
+        self.mv, self.carpeta, self.serv = mapa, carpeta, None
+        self.tex, self.rects, self.pend = {}, {}, set()  # rects: clave -> (Color, Rectangle)
+        with self.canvas:
+            PushMatrix()
+            self.mat = MatrixInstruction()
+            self.grupo = InstructionGroup()
+            PopMatrix()
+        self._previa = None
+
+    def usar(self, serv):
+        """serv: servicio de rótulos de Esri, o None para no mostrar."""
+        if serv == self.serv:
+            return
+        self.serv = serv
+        self.grupo.clear()
+        self.tex, self.rects, self.pend = {}, {}, set()
+        self.reposition()
+
+    def archivo(self, z, x, y):
+        import os
+        return os.path.join(self.carpeta, "rot_%s_%d_%d_%d.png" % (self.serv.split("/")[-1], z, x, y))
+
+    def reposition(self):
+        mv = self.mv
+        self.mat.matrix = mv._scatter.transform
+        if not self.serv:
+            return
+        vivas = set()
+        for t in mv._tiles:
+            k = (t.zoom, t.tile_x, t.tile_y)
+            vivas.add(k)
+            if k in self.rects:
+                r = self.rects[k][1]
+                if tuple(r.pos) != tuple(t.pos) or tuple(r.size) != tuple(t.size):
+                    r.pos, r.size = t.pos, t.size
+            elif k in self.tex:
+                c = Color(1, 1, 1, 1)
+                r = Rectangle(texture=self.tex[k], pos=t.pos, size=t.size)
+                self.grupo.add(c)
+                self.grupo.add(r)
+                self.rects[k] = (c, r)
+            elif k not in self.pend:
+                self.pedir(k, t.map_source.get_row_count(t.zoom) - t.tile_y - 1)
+        for k in [k for k in self.rects if k not in vivas]:
+            c, r = self.rects.pop(k)
+            self.grupo.remove(c)
+            self.grupo.remove(r)
+        if self._previa:
+            self._previa.cancel()
+        self._previa = Clock.schedule_once(lambda *_: precargar(mv, self), 1.2)
+
+    def pedir(self, k, fila):
+        self.pend.add(k)
+        serv, ruta = self.serv, self.archivo(k[0], k[1], fila)
+        Downloader.instance(self.mv.cache_dir).submit(_bajar_rotulo, self, serv, k, fila, ruta)
+
+    def recibir(self, serv, k, tam, datos):
+        self.pend.discard(k)
+        if serv != self.serv or datos is None:
+            return
+        from kivy.graphics.texture import Texture
+        t = Texture.create(size=tam, colorfmt="rgba")
+        t.blit_buffer(datos, colorfmt="rgba", bufferfmt="ubyte")
+        t.flip_vertical()
+        self.tex[k] = t
+        if len(self.tex) > 220:  # memoria: se olvidan las que no están a la vista
+            for v in [v for v in self.tex if v not in self.rects][:80]:
+                del self.tex[v]
+        self.reposition()
+
+    def unload(self):
+        pass
+
+
+def _bajar_rotulo(capa, serv, k, fila, ruta):
+    import os
+    from PIL import Image
+    try:
+        if not os.path.exists(ruta):
+            import requests
+            r = requests.get((ESRI_SERV % serv).format(z=k[0], x=k[1], y=fila), headers={"User-agent": "CropData"}, timeout=10)
+            r.raise_for_status()
+            tmp = f"{ruta}.{os.getpid()}.{id(r)}"
+            with open(tmp, "wb") as f:
+                f.write(r.content)
+            os.replace(tmp, ruta)
+        im = Image.open(ruta).convert("RGBA")
+        return capa.recibir, (serv, k, im.size, im.tobytes())
+    except Exception as e:
+        print("Rótulo no disponible:", repr(e))
+        return capa.recibir, (serv, k, None, None)
+
+
+def precargar(mv, rotulos=None):
+    """Con el mapa quieto, deja guardadas las teselas de 1 y 2 niveles más lejos, para alejar el zoom sin esperas."""
+    import os
+    ms = mv.map_source
+    if not hasattr(ms, "componer"):
+        return
+    dl = Downloader.instance(mv.cache_dir)
+    if len(dl._futures) > 6:  # todavía bajando lo que está a la vista
+        return
+    lat, lon = mv.lat, mv.lon
+    for dz in (1, 2):
+        z = mv.zoom - dz
+        if z < 3:
+            break
+        cx, cy = ms.get_x(z, lon), ms.get_y(z, lat)
+        for x in range(int(cx) - 2, int(cx) + 3):
+            for y in range(int(cy) - 2, int(cy) + 3):
+                if not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
+                    continue
+                fila = ms.get_row_count(z) - y - 1
+                f = os.path.join(mv.cache_dir, ms.cache_fmt.format(image_ext=ms.image_ext, cache_key=ms.cache_key,
+                                                                   zoom=z, tile_x=x, tile_y=y))
+                if not os.path.exists(f):
+                    dl.submit(_guardar_tesela, ms, z, x, fila, f)
+                if rotulos and rotulos.serv:
+                    r = rotulos.archivo(z, x, fila)
+                    if not os.path.exists(r):
+                        dl.submit(_guardar_rotulo, rotulos.serv, z, x, fila, r)
+
+
+def _guardar_tesela(ms, z, x, fila, f):
+    try:
+        ms.componer(z, x, fila, f)
+    except Exception:
+        pass
+
+
+def _guardar_rotulo(serv, z, x, fila, ruta):
+    import os
+    import requests
+    try:
+        r = requests.get((ESRI_SERV % serv).format(z=z, x=x, y=fila), headers={"User-agent": "CropData"}, timeout=10)
+        r.raise_for_status()
+        tmp = f"{ruta}.{os.getpid()}.{id(r)}"
+        with open(tmp, "wb") as fh:
+            fh.write(r.content)
+        os.replace(tmp, ruta)
+    except Exception:
+        pass
 
 
 class Leyenda(Widget):

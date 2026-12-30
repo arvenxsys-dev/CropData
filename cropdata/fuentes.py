@@ -79,9 +79,12 @@ HORARIAS = {"t": "temperature_2m", "st": "apparent_temperature", "hr": "relative
             "nu": "cloud_cover", "vv": "wind_speed_10m", "ra": "wind_gusts_10m", "dv": "wind_direction_10m"}
 
 
-def _altura(altura):
-    """Sin corrección ("modelo"): temperatura a la altura del terreno del modelo, como la muestra Windy."""
-    return {"elevation": "nan"} if altura == "modelo" else {}
+def _altura(altura, puntos=1):
+    """Sin corrección ("modelo"): temperatura a la altura del terreno del modelo, como la muestra Windy.
+
+    Con varios puntos Open-Meteo pide una altura por punto; si no, responde 400.
+    """
+    return {"elevation": ",".join(["nan"] * puntos)} if altura == "modelo" else {}
 
 
 def normalizar(pron):
@@ -156,17 +159,21 @@ GRILLA_N, GRILLA_DLAT, GRILLA_DLON = 9, .3, .4
 CAPAS_GRILLA = {"t": "temperature_2m", "vv": "wind_speed_10m", "dv": "wind_direction_10m", "pp": "precipitation", "nu": "cloud_cover"}
 
 
-def grilla(lat, lon, modelo, altura="modelo"):
+GRILLA_AMPLIA = 4  # la amplia separa sus puntos 4 veces más: unos 1.000 × 1.100 km
+
+
+def grilla(lat, lon, modelo, altura="modelo", amplia=False):
     """Pronóstico de un modelo en una grilla regular, para pintar capas en el mapa.
 
     Devuelve {modelo, inicio, desfase, lats (sur a norte), lons (oeste a este), horas: {var: [[fila][col]] por hora}}.
     """
     k, h = GRILLA_N, GRILLA_N // 2
-    lats = [round(lat + (i - h) * GRILLA_DLAT, 3) for i in range(k)]
-    lons = [round(lon + (j - h) * GRILLA_DLON, 3) for j in range(k)]
+    f = GRILLA_AMPLIA if amplia else 1
+    lats = [round(lat + (i - h) * GRILLA_DLAT * f, 3) for i in range(k)]
+    lons = [round(lon + (j - h) * GRILLA_DLON * f, 3) for j in range(k)]
     d = _get("api", "forecast", latitude=",".join(str(a) for a in lats for _ in lons),
              longitude=",".join(str(b) for _ in lats for b in lons), timezone="auto", forecast_days=7,
-             hourly=",".join(CAPAS_GRILLA.values()), models=modelo, **_altura(altura))
+             hourly=",".join(CAPAS_GRILLA.values()), models=modelo, **_altura(altura, k * k))
     return {**armar_grilla(d, lats, lons, modelo), "altura": altura}
 
 
