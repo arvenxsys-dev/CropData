@@ -4,7 +4,6 @@ Un ScrollView transparente aporta el arrastre y la inercia; debajo, un lienzo de
 dibuja solo lo visible. Así un año de días o 16 días por hora cuestan lo mismo que una pantalla.
 """
 from bisect import bisect_left
-from datetime import date, timedelta
 
 from kivy.clock import Clock
 from kivy.effects.scroll import ScrollEffect
@@ -17,6 +16,7 @@ from kivy.uix.widget import Widget
 from kivy.utils import get_color_from_hex as hx
 from kivymd.icon_definitions import md_icons
 
+from .. import indicadores as I
 from ..modelo import fmt
 from . import graficos as G
 
@@ -220,7 +220,7 @@ class GraficoTiempo(Ventana):
 
     @staticmethod
     def fecha(i):
-        return date(2001, 5, 1) + timedelta(int(i))
+        return I.fecha_de(2001, int(i))
 
     def _color(self, e):
         return {"a": G.SERIE_A, "b": G.SERIE_B, "prom": G.NORMAL, "otra": G.GRIS}[e]

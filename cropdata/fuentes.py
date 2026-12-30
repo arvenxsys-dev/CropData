@@ -60,11 +60,16 @@ def a_dias(horas, lat, alt):
     return out
 
 
+def inicio_datos(fin):
+    """Primer día que hace falta: cinco temporadas completas antes de la que está en curso."""
+    return date(I.temporada_de(fin) - 5, I.MES_INICIO, 1)
+
+
 def clima(lat, lon, hoy=None):
     """Cinco temporadas completas más la que está en curso."""
     fin = (hoy or date.today()) - timedelta(REZAGO)
     d = _get("archive-api", "archive", latitude=lat, longitude=lon, timezone=HUSO, models="era5_seamless",
-             start_date=date(I.temporada_de(fin) - 5, I.MES_INICIO, 1).isoformat(), end_date=fin.isoformat(),
+             start_date=inicio_datos(fin).isoformat(), end_date=fin.isoformat(),
              hourly=",".join(VARS.values()), wind_speed_unit="ms")
     return {"alt": d["elevation"], "celda": [d["latitude"], d["longitude"]], "dias": a_dias(d["hourly"], lat, d["elevation"])}
 

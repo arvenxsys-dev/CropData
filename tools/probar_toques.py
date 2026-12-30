@@ -50,6 +50,15 @@ def buscar(clase):
     return next(w for w in app.sm.current_screen.walk() if type(w).__name__ == clase)
 
 
+def quieto(f):
+    """Ejecuta f cuando la pantalla terminó de cambiar de pestaña (durante el cambio los toques no llegan)."""
+    def esperar(*_):
+        if app.sm.transition.is_active or len(app.sm.children) > 1:
+            return Clock.schedule_once(esperar, .2)
+        f()
+    return esperar
+
+
 def graficos(*_):
     app.ir("Pronóstico"); Clock.schedule_once(tabla, 1)
 
@@ -116,7 +125,7 @@ def capas():
 
 
 def clima():
-    app.var, app.zoom = "gdd", (999, None, None); app.ir("Clima"); app.pintar(); Clock.schedule_once(zoom, .8)
+    app.var, app.zoom = "gdd", (999, None, None); app.ir("Clima"); app.pintar(); Clock.schedule_once(quieto(zoom), .8)
 
 
 def zoom(*_):

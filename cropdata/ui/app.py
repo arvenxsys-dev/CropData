@@ -211,6 +211,9 @@ class CropDataApp(MDApp):
         self.ajustes = {k: v if isinstance(v, dict) else {"tb": v} for k, v in
                         (self.guardado.get("ajustes") or self.guardado.get("bases") or {}).items()}
         self.ver_prom, self.ver_otras = self.guardado.get("ver", [True, False])
+        self.ciclo = self.guardado.get("ciclo", [5, 4])
+        I.fijar_ciclo(*self.ciclo)
+        self.alcance, self.acum_lluvia = self.guardado.get("alcance", "fecha"), self.guardado.get("acum_lluvia", True)
         self.capa_mapa, self.particulas = self.guardado.get("capa", "vv"), self.guardado.get("particulas", True)
         self.filas_tabla = self.guardado.get("filas", ["t", "st", "pp", "vv", "ra", "dv"])
         self.capas_abiertas = self.guardado.get("capas_abiertas", True)
@@ -306,7 +309,7 @@ class CropDataApp(MDApp):
                         (json.loads((DATA / "pronostico.json").read_text()) if self.es_demo else None))
         c = self.cultivo()
         self.m = Modelo(lugar["dias"], c["tb"], c["tu"], c["ref"])
-        self.sel, self.contra = self.m.completas[-1], PROM
+        self.sel, self.contra = self.m.actual, PROM
         self.grilla = None
         self.refrescar_grilla()
         self.guardar_estado()
@@ -319,7 +322,9 @@ class CropDataApp(MDApp):
     def actualizar_clima(self):
         """Si la copia del lugar quedó atrás, la renueva sin interrumpir."""
         lugar = self.lugar
-        if (date.today() - date.fromisoformat(lugar["dias"][-1]["f"])).days <= fuentes.REZAGO + 2:
+        ultimo = date.fromisoformat(lugar["dias"][-1]["f"])
+        cubre = date.fromisoformat(lugar["dias"][0]["f"]) <= fuentes.inicio_datos(ultimo)  # alcanza para la temporada elegida
+        if cubre and (date.today() - ultimo).days <= fuentes.REZAGO + 2:
             return
 
         def listo(r, e):
@@ -380,6 +385,7 @@ class CropDataApp(MDApp):
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
             "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla, "capa": self.capa_mapa, "particulas": self.particulas,
             "filas": self.filas_tabla, "capas_abiertas": self.capas_abiertas,
+            "ciclo": self.ciclo, "alcance": self.alcance, "acum_lluvia": self.acum_lluvia,
             "lugar": self.archivo("lugar", self.lugar)})
 
     def elegir_tema(self, t):
@@ -488,12 +494,62 @@ class CropDataApp(MDApp):
         v.cuerpo.add_widget(self.boton("Guardar variedad", True, guardar))
         v.open()
 
+    MESES = "ene feb mar abr may jun jul ago sep oct nov dic".split()
+
+    def texto_ciclo(self):
+        a, b = self.ciclo
+        return f"{self.MESES[a - 1]}–{self.MESES[b - 1]}"
+
+    def abrir_ciclo(self):
+        """Mes de inicio y de término de la temporada."""
+        elegido = list(self.ciclo)
+        filas = {}
+
+        def linea(i):
+            f = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(4))
+            for fila in (range(1, 7), range(7, 13)):
+                f.add_widget(self.fila([self.boton(self.MESES[m - 1], m == elegido[i], lambda m=m: poner(i, m)) for m in fila]))
+            return f
+
+        def poner(i, m):
+            elegido[i] = m
+            for j in (0, 1):
+                filas[j].clear_widgets()
+                filas[j].add_widget(linea(j))
+            resumen.text = self.describir_ciclo(*elegido)
+
+        for j in (0, 1):
+            filas[j] = MDBoxLayout(adaptive_height=True)
+            filas[j].add_widget(linea(j))
+        resumen = texto(self.describir_ciclo(*elegido), 13, G.SUAVE)
+        h = Hoja("Temporada", [texto("Empieza en", 14, bold=True), filas[0], texto("Termina en", 14, bold=True), filas[1], resumen,
+                               texto("Los indicadores por etapa (horas frío may–ago, cosecha dic–mar) usan solo los meses que "
+                                     "queden dentro de la temporada.", 12, G.SUAVE)])
+
+        def aplicar():
+            h.dismiss()
+            self.elegir_ciclo(*elegido)
+        h.cuerpo.add_widget(self.boton("Usar esta temporada", True, aplicar))
+        h.open()
+
+    def describir_ciclo(self, a, b):
+        meses = (b - a) % 12 + 1
+        return (f"De {self.MESES[a - 1]} a {self.MESES[b - 1]}: {meses} meses. "
+                + ("Cruza el año: se nombra como 2025-26." if (b - a) % 12 + a > 12 else "Dentro de un año: se nombra como 2025."))
+
+    def elegir_ciclo(self, a, b):
+        self.ciclo = [a, b]
+        I.fijar_ciclo(a, b)
+        self.zoom = (999, None, None)
+        self.usar_lugar(self.lugar)
+        self.actualizar_clima()  # si la temporada empieza antes, faltan meses de datos
+
     def abrir_temporada(self):
         op = [(a, I.nombre(a), "en curso" if self.m.en_curso(a) else "") for a in reversed(self.m.anios)]
         Selector("Temporada principal", op, self.sel, self.elegir_serie).open()
 
     def abrir_contra(self):
-        op = [(PROM, "Solo el promedio de 5 temporadas", f"{I.nombre(self.m.completas[0])} a {I.nombre(self.m.completas[-1])}")]
+        op = [(PROM, f"Solo el {self.m.nombre(PROM)}", f"{I.nombre(self.m.completas[0])} a {I.nombre(self.m.completas[-1])}")]
         op += [(a, I.nombre(a), "en curso" if self.m.en_curso(a) else "") for a in reversed(self.m.anios) if a != self.sel]
         Selector(f"Comparar {I.nombre(self.sel)} con", op, self.contra, lambda v: self.elegir("contra", v)).open()
 
@@ -586,6 +642,16 @@ class CropDataApp(MDApp):
                             size=(dp(20), dp(20)), theme_font_size="Custom", font_size="18sp", pos_hint={"center_y": .5}))
         b.bind(on_release=lambda *_: accion())
         return b
+
+    def chip_ciclo(self):
+        return self.fila([self.boton(f"Temporada {self.texto_ciclo()}", False, self.abrir_ciclo, icono="calendar-range"),
+                          self.boton("A la fecha" if self.alcance == "fecha" else "Completa", self.alcance == "fecha",
+                                     lambda: self.elegir_alcance(), icono="calendar-today", size_hint_x=.62)])
+
+    def elegir_alcance(self):
+        self.alcance = "completa" if self.alcance == "fecha" else "fecha"
+        self.guardar_estado()
+        self.pintar()
 
     def pestanas(self, opciones, actual, accion):
         """Fila de textos que se desliza de lado; la activa va subrayada."""
@@ -766,8 +832,28 @@ class CropDataApp(MDApp):
     def frase(self, a, contra):
         d, meta = self.m.adelanto(a, contra)
         if d is None or (not meta and not self.m.en_curso(a)):
-            return "No alcanza la suma térmica"
+            return "No alcanza la suma de cosecha"
         return "A la par" if d == 0 else f"{abs(d)} días {'antes' if d < 0 else 'después'}"
+
+    def gd_al_dia(self, s, n):
+        """Grados día acumulados en los primeros n días de la serie."""
+        v = [x for i, x in self.m.ac[s] if i < n]
+        return v[-1] if v else 0.0
+
+    def tarjeta_dato(self, nombre, unidad, va, vb, dec=0):
+        """Cuadro con el valor de la temporada A, el de B y la diferencia."""
+        d = va - vb
+        pct = f" ({fmt(100 * d / vb, 0, True)} %)" if vb and abs(vb) > 1e-6 and unidad != "°C" else ""
+        flecha = "arrow-up-bold" if d > 0 else "arrow-down-bold" if d < 0 else "equal"
+        b = MDBoxLayout(orientation="vertical", adaptive_height=True, padding=dp(10), spacing=dp(1), radius=[dp(10)] * 4, md_bg_color=G.CLARO)
+        b.add_widget(texto(nombre, 12, G.SUAVE))
+        b.add_widget(caja(texto(f"{fmt(va, dec)}", 24, G.SERIE_A, bold=True, adaptive_width=True),
+                          texto(unidad, 12, G.SUAVE, adaptive_width=True, pos_hint={"y": .12}), orient="horizontal", sep=4))
+        b.add_widget(texto(f"contra {fmt(vb, dec)} {unidad}", 12, G.SERIE_B if self.contra != PROM else G.NORMAL))
+        b.add_widget(caja(MDIcon(icon=flecha, theme_text_color="Custom", text_color=G.TINTA, theme_font_size="Custom", font_size="14sp",
+                                 size_hint=(None, None), size=(dp(16), dp(16)), pos_hint={"center_y": .5}),
+                          texto(f"{fmt(d, dec, True)} {unidad}{pct}", 12.5, bold=True, pos_hint={"center_y": .5}), orient="horizontal", sep=2))
+        return b
 
     def resumen(self):
         m, a, b = self.m, self.sel, self.contra
@@ -779,35 +865,50 @@ class CropDataApp(MDApp):
                           self.fila([self.boton("Copiar informe", True, lambda: Clipboard.copy(self.informe)),
                                      self.boton("Ocultar", False, lambda: self.elegir("informe", ""))]),
                           color=G.hx("#ffe9b8"))
-        yield tarjeta(texto(f"{self.rotulo(c)}: calor {I.nombre(a)} contra {m.nombre(b)}", 13, G.SUAVE),
-                      texto(self.frase(a, b), 26, bold=True), texto(m.lectura(a, b), 14))
-        dias = m.proyectar(self.pron_dias.get(self.modelo_pron, []))
-        if dias:
-            f, origen = dias
-            prom = date(m.actual + (c["ref"][0] < I.MES_INICIO), *c["ref"])
-            como = {"observado": "ya se alcanzó el", "pronóstico": "se alcanzaría, según el pronóstico, el",
-                    "promedio": "se alcanzaría, siguiendo el ritmo promedio, el"}[origen]
-            yield tarjeta(texto(f"Temporada en curso {I.nombre(m.actual)}", 13, G.SUAVE),
-                          texto(f"La suma térmica de cosecha {como} {fecha(f)}.", 16, bold=True),
-                          texto(f"{fmt(m.meta())} GD, lo que el promedio junta al {fecha(prom)} "
-                                "(inicio de cosecha de referencia, se ajusta en Clima).", 12, G.SUAVE), color=G.TINTE)
-        parcial = m.en_curso(a) or b != PROM and m.en_curso(b)
-        filas = [texto("Indicador por indicador", 16, bold=True),
-                 self.leyenda(True), texto("Puntos grises: las otras temporadas. Raya negra: promedio de 5." +
-                                           (" Todo hasta el mismo día de la temporada en curso." if parcial else ""), 12, G.SUAVE)]
-        n = min(len(m.dias[a]), 365 if b == PROM else len(m.dias[b]))
-        n = None if n >= 365 else n
-        prom, otras = m.indicadores(PROM, n), [m.indicadores(x, n) for x in m.completas if x not in (a, b)]
-        for k, v, ref, _ in m.comparar(a, b):
+        yield self.chip_ciclo()
+        # 1. cosecha de la temporada en curso
+        hoy = m.hoy()
+        dia_hoy = I.fecha_de(m.actual, hoy - 1)
+        p = m.proyectar(self.pron_dias.get(self.modelo_pron, []))
+        if m.meta() is None:
+            yield tarjeta(texto("Fecha de cosecha", 13, G.SUAVE),
+                          texto(f"La fecha de cosecha de {self.rotulo(c)} ({fecha(date(2001, *c['ref']))}) queda fuera de la temporada "
+                                f"{self.texto_ciclo()}. Cámbiala en Clima o amplía la temporada.", 14), color=G.TINTE)
+        elif p:
+            f, origen = p
+            d, _ = m.adelanto(m.actual)
+            como = {"observado": "Se alcanzó el", "pronóstico": "Se alcanzaría, con el pronóstico, el",
+                    "promedio": "Se alcanzaría, al ritmo promedio, el"}[origen]
+            rel = "a la par del promedio" if not d else f"{abs(d)} días {'antes' if d < 0 else 'después'} que el promedio"
+            yield tarjeta(texto(f"Suma de cosecha de {self.rotulo(c).lower()}, temporada {I.nombre(m.actual)}", 13, G.SUAVE),
+                          texto(f"{como} {fecha(f)}", 22, bold=True), texto(rel.capitalize(), 16, G.SERIE_A, bold=True),
+                          texto(f"{fmt(m.meta())} grados día: lo que el {m.nombre(PROM)} junta al "
+                                f"{fecha(date(2001, *c['ref']))}, inicio de cosecha de referencia.", 12, G.SUAVE), color=G.TINTE)
+        # 2. a la fecha
+        n = hoy if self.alcance == "fecha" or m.en_curso(a) or b != PROM and m.en_curso(b) else m.L
+        cuando = f"al {fecha(dia_hoy)}, día {n} de la temporada" if n < m.L else "temporada completa"
+        datos = [("Lluvia", "mm", m.a_la_fecha(a, "pp", n), m.a_la_fecha(b, "pp", n), 0),
+                 ("Suma térmica", "GD", self.gd_al_dia(a, n), self.gd_al_dia(b, n), 0),
+                 ("Horas frío acumuladas", "h", m.a_la_fecha(a, "hf", n), m.a_la_fecha(b, "hf", n), 0),
+                 ("Evapotranspiración", "mm", m.a_la_fecha(a, "et0", n), m.a_la_fecha(b, "et0", n), 0)]
+        cuadros = [self.tarjeta_dato(*x) for x in datos]
+        yield tarjeta(texto(f"{I.nombre(a)} contra {m.nombre(b)}", 16, bold=True),
+                      texto(f"Acumulado desde el 1 de {self.MESES[I.MES_INICIO - 1]}, {cuando}.", 12, G.SUAVE),
+                      caja(*cuadros[:2], orient="horizontal", sep=8), caja(*cuadros[2:], orient="horizontal", sep=8))
+        # 3. todos los indicadores, en una tabla compacta
+        celda = lambda *t, neg=False: caja(*[texto(x, 12.5, (G.SERIE_A, G.SERIE_B if b != PROM else G.NORMAL)[i - 1] if i in (1, 2)
+                                                   else G.TINTA, bold=neg or i == 1, halign="left" if i == 0 else "right",
+                                                   size_hint_x=2.2 if i == 0 else 1) for i, x in enumerate(t)], orient="horizontal")
+        filas = [celda("Indicador", I.nombre(a), "Prom." if b == PROM else I.nombre(b), "Dif.", neg=True)]
+        for k, v, ref, z in m.comparar(a, b, n):
             nom, u, d = INFO[k]
-            dec = lambda x: fmt(x, 1 if abs(x) < 10 and d == 0 and x != int(x) else d)
-            num = [cifra(dec(v), G.SERIE_A)] + ([cifra(dec(ref), G.SERIE_B)] if b != PROM else []) + [cifra(dec(prom[k]), G.NORMAL)]
-            filas.append(caja(texto(f"{nom}, {u}", 13), caja(*num, orient="horizontal", sep=4),
-                              G.Franja([o[k] for o in otras], prom[k], v, ref if b != PROM else None), sep=2))
-        yield tarjeta(*filas)
-        yield tarjeta(texto("De dónde salen estos datos", 15, bold=True),
-                      texto("De un modelo del centro europeo, no de una estación en tu predio. Revisa qué tan bien acierta "
-                            "contra estaciones cercanas.", 13), self.fila([self.boton("Ver origen y error", False, self.abrir_origen)]))
+            dec = 1 if abs(ref) < 10 and d == 0 and ref != int(ref) else d
+            filas.append(celda(f"{nom}, {u}", fmt(v, d), fmt(ref, dec), fmt(v - ref, dec, True)))
+        yield tarjeta(texto("Todos los indicadores", 16, bold=True),
+                      texto(f"{cuando.capitalize()}. Por etapa: receso may–ago, brotación y flor sep–nov, cosecha dic–mar.", 12, G.SUAVE),
+                      *filas,
+                      texto("Datos de un modelo del centro europeo, no de una estación en tu predio.", 12, G.SUAVE),
+                      self.fila([self.boton("Ver origen y qué tan bien acierta", False, self.abrir_origen, icono="information-outline")]))
 
     def leyenda(self, prom=False):
         """Nombre y color de las dos temporadas."""
@@ -823,19 +924,27 @@ class CropDataApp(MDApp):
 
     def clima(self):
         m, a, b, var = self.m, self.sel, self.contra, self.var
+        yield self.chip_ciclo()
         yield self.pestanas([(v, n) for n, v in VARIABLES.items()], var, lambda v: self.elegir("var", v))
         titulo, unidad, dec, origen, ind = FICHA[var]
+        if var == "gdd":
+            unidad = f"grados día desde el 1 de {self.MESES[I.MES_INICIO - 1] if m.ini_gdd == 0 else 'ago'}"
         c = self.cultivo()
-        serie = lambda x, e: {"nombre": "Prom." if x == PROM else I.nombre(x)[2:], "estilo": e, "puntos": m.diaria(x, var)}
+        acum = var == "pp" and self.acum_lluvia
+        puntos = (lambda x: m.acumulada(x, "pp")) if acum else (lambda x: m.diaria(x, var))
+        corto = lambda x: "Prom." if x == PROM else I.nombre(x)[2:] if I.cruza_anio() else I.nombre(x)
+        serie = lambda x, e: {"nombre": corto(x), "estilo": e, "puntos": puntos(x)}
         ser = [serie(x, "otra") for x in m.anios if x not in (a, b)] if self.ver_otras else []
         ser += [serie(PROM, "prom")] if self.ver_prom else []
         ser += [serie(b, "b")] if b != PROM else []
         ser.append(serie(a, "a"))
         orden = {"a": 0, "b": 1, "prom": 2, "otra": 3}
         ser.sort(key=lambda s: orden[s["estilo"]])
-        rango = (92, 365) if var == "gdd" else (0, 365)
+        rango = (m.ini_gdd, m.L) if var == "gdd" else (0, m.L)
         dias, centro, marca = self.zoom
-        g = GraficoTiempo(ser, unidad, {"gdd": "acumulado", "pp": "suma"}.get(var, "media"), rango,
+        if acum:
+            titulo, unidad = f"Lluvia acumulada desde el 1 de {self.MESES[I.MES_INICIO - 1]}", "mm"
+        g = GraficoTiempo(ser, unidad, "acumulado" if acum else {"gdd": "acumulado", "pp": "suma"}.get(var, "media"), rango,
                           meta=m.meta() if var == "gdd" else None, dec=dec, dias=dias, centro=centro, marca=marca,
                           avisar=lambda *z: setattr(self, "zoom", z))
         acercar = lambda d: g.zoom(d)
@@ -843,10 +952,11 @@ class CropDataApp(MDApp):
                                       f", {self.rotulo(c)}" if var == "gdd" else ""), 16, bold=True),
                       g,
                       self.fila([self.boton(t, False, f) for t, f in (
-                          ("Año", lambda: acercar(365)), ("Mes", lambda: acercar(31)), ("Semana", lambda: acercar(8)),
+                          ("Todo", lambda: acercar(m.L)), ("Mes", lambda: acercar(31)), ("Semana", lambda: acercar(8)),
                           ("−", lambda: acercar(g.dias * 1.6)), ("+", lambda: acercar(g.dias / 1.6)))]),
-                      self.fila([self.boton("Promedio 5 años", self.ver_prom, lambda: self.alternar("ver_prom")),
-                                 self.boton("Otras temporadas", self.ver_otras, lambda: self.alternar("ver_otras"))]),
+                      self.fila([self.boton("Promedio", self.ver_prom, lambda: self.alternar("ver_prom")),
+                                 self.boton("Otras temporadas", self.ver_otras, lambda: self.alternar("ver_otras"))] +
+                                ([self.boton("Acumulada", self.acum_lluvia, lambda: self.alternar("acum_lluvia"))] if var == "pp" else [])),
                       texto(f"Desliza el gráfico hacia los lados y toca un día para ver sus valores. Fuente: {origen}.", 12, G.SUAVE))
         barras = lambda f: [(I.nombre(x), f(x), x) for x in m.anios]
         if var == "gdd":
@@ -875,7 +985,7 @@ class CropDataApp(MDApp):
     def tarjeta_barras(self, k, barras):
         m, (n, u, d) = self.m, INFO[k]
         ref = m.indicadores(PROM)[k]
-        nota = f"Promedio 5 temporadas: {fmt(ref, 1 if abs(ref) < 10 else d)} {u}."
+        nota = f"{m.nombre(PROM).capitalize()}: {fmt(ref, 1 if abs(ref) < 10 else d)} {u}."
         if m.en_curso(m.actual):
             nota += f" {I.nombre(m.actual)} va en curso."
         return tarjeta(texto(n, 16, bold=True), G.BarrasTemporada(

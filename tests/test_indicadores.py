@@ -142,6 +142,31 @@ class DatosDemo(unittest.TestCase):
         with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):
             fuentes.clima(-39, -72)
 
+    def test_temporada_a_eleccion(self):
+        try:
+            I.fijar_ciclo(1, 12)
+            m = Modelo(self.datos["dias"], 6, 25, (12, 15))
+            self.assertEqual((I.nombre(2025), m.L, m.ini_gdd), ("2025", 365, 212))
+            self.assertTrue(all(d["f"][:4] == str(a) for a in m.anios for d in m.dias[a]))
+            I.fijar_ciclo(8, 3)
+            m = Modelo(self.datos["dias"], 6, 25, (12, 15))
+            self.assertEqual((I.nombre(2025), m.L, m.ini_gdd), ("2025-26", 243, 0))
+            self.assertFalse(any(d["f"][5:7] in ("04", "05", "06", "07") for a in m.anios for d in m.dias[a]))
+            I.fijar_ciclo(1, 6)  # la cosecha del 15 de diciembre queda fuera
+            m = Modelo(self.datos["dias"], 6, 25, (12, 15))
+            self.assertIsNone(m.meta())
+            self.assertEqual(m.adelanto(m.actual), (None, False))
+            self.assertIsNone(m.proyectar([]))
+        finally:
+            I.fijar_ciclo(5, 4)
+
+    def test_a_la_fecha(self):
+        m, n = self.m, 200
+        a = m.completas[-1]
+        self.assertAlmostEqual(m.a_la_fecha(a, "pp", n), sum(d["pp"] for d in m.dias[a][:n]))
+        v = {k: x for k, x, _, _ in m.comparar(a, PROM, n)}
+        self.assertAlmostEqual(v["lluvia_primavera"], sum(d["pp"] for d in m.dias[a][:n] if d["f"][5:7] in ("09", "10", "11")))
+
     def test_utiles(self):
         self.assertEqual(fmt(-1234.5, 1), "−1.234,5")
         self.assertAlmostEqual(pearson([1, 2, 3], [2, 4, 6]), 1)

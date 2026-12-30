@@ -17,7 +17,35 @@ PARAMETROS = {
 }
 # Etapas (mes inicial, mes final) dentro de la temporada mayo-abril
 ETAPAS = {"receso": (5, 8), "brotacion_flor": (9, 11), "cosecha": (12, 3)}
-MES_INICIO = 5
+MES_INICIO, MES_FIN = 5, 4  # temporada: de mayo a abril, o la que elija el usuario
+
+
+def fijar_ciclo(inicio, fin):
+    global MES_INICIO, MES_FIN
+    MES_INICIO, MES_FIN = inicio, fin
+
+
+def en_ciclo(mes):
+    """¿El mes cae dentro de la temporada?"""
+    return (mes - MES_INICIO) % 12 <= (MES_FIN - MES_INICIO) % 12
+
+
+def cruza_anio():
+    return (MES_FIN - MES_INICIO) % 12 + MES_INICIO > 12
+
+
+def largo_ciclo():
+    """Días de una temporada completa en un año sin 29 de febrero."""
+    meses = (MES_FIN - MES_INICIO) % 12 + 1
+    a, m = 2001, MES_INICIO
+    fin = date(a + (m + meses - 1) // 12, (m + meses - 1) % 12 + 1, 1)
+    return (fin - date(a, m, 1)).days
+
+
+def fecha_de(anio, i):
+    """Fecha del día i de la temporada que parte el año anio."""
+    from datetime import timedelta
+    return date(anio, MES_INICIO, 1) + timedelta(i)
 
 
 def es(t):
@@ -89,12 +117,12 @@ def gdd_dia(h, tb, tu=None):
 
 
 def temporada_de(f):
-    """Año en que parte la temporada mayo-abril que contiene la fecha."""
+    """Año en que parte la temporada que contiene la fecha (si la fecha está fuera, la anterior)."""
     return f.year if f.month >= MES_INICIO else f.year - 1
 
 
 def nombre(anio):
-    return f"{anio}-{(anio + 1) % 100:02d}"
+    return f"{anio}-{(anio + 1) % 100:02d}" if cruza_anio() else str(anio)
 
 
 def etapa_de(mes):

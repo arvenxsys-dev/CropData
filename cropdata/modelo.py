@@ -8,10 +8,9 @@ from math import sqrt
 from . import indicadores as I
 
 PROM = "prom"
-AGOSTO = 92  # 1 de agosto contado desde el 1 de mayo: inicio de la suma térmica
 # clave: (nombre, unidad, decimales)
 INFO = {
-    "gdd": ("Suma térmica desde agosto", "GD", 0),
+    "gdd": ("Suma térmica", "GD", 0),
     "horas_frio": ("Horas frío may–ago", "h", 0),
     "heladas_primavera": ("Heladas sep–nov", "d", 0),
     "lluvia_primavera": ("Lluvia sep–nov", "mm", 0),
@@ -63,29 +62,34 @@ class Modelo:
     def __init__(self, dias, tb, tu, ref):
         self.dias = {}
         for d in dias:
-            self.dias.setdefault(I.temporada_de(date.fromisoformat(d["f"])), []).append(d)
-        self.anios = sorted(self.dias)
-        self.completas = [a for a in self.anios if len(self.dias[a]) >= 365][-5:]
+            f = date.fromisoformat(d["f"])
+            if I.en_ciclo(f.month):
+                self.dias.setdefault(I.temporada_de(f), []).append(d)
+        self.L = I.largo_ciclo()
+        # la suma térmica parte el 1 de agosto si agosto está en la temporada; si no, al inicio
+        self.ini_gdd = I.dia_temporada(date(2001 + (8 < I.MES_INICIO), 8, 1)) if I.en_ciclo(8) else 0
+        self.anios = sorted(a for a in self.dias if len(self.dias[a]) > self.ini_gdd + 1)
+        self.completas = [a for a in self.anios if len(self.dias[a]) >= self.L][-5:]
         self.actual = self.anios[-1]
         self._ind = {}
         self.fijar_cultivo(tb, tu, ref)
 
     def fijar_cultivo(self, tb, tu, ref):
         self.tb, self.tu = tb, tu
-        self.ref = I.dia_temporada(date(2001 + (ref[0] < I.MES_INICIO), *ref))  # posición de la fecha de referencia
+        r = I.dia_temporada(date(2001 + (ref[0] < I.MES_INICIO), *ref))  # posición de la fecha de referencia
+        self.ref = r if I.en_ciclo(ref[0]) and self.ini_gdd < r < self.L else None
         self.ac = {}
         for a in self.anios:
             t, out = 0.0, []
-            for i, d in enumerate(self.dias[a][AGOSTO:], AGOSTO):
+            for i, d in enumerate(self.dias[a][self.ini_gdd:], self.ini_gdd):
                 t += I.gdd_dia(d["h"], tb, tu)
                 out.append((i, t))
             self.ac[a] = out
-        cs = [self.ac[a] for a in self.completas]
-        self.ac[PROM] = [(z[0][0], sum(v for _, v in z) / len(z)) for z in zip(*cs)]
+        cs = [self.ac[a][:self.L - self.ini_gdd] for a in self.completas]
+        self.ac[PROM] = [(z[0][0], sum(v for _, v in z) / len(z)) for z in zip(*cs)] if cs else []
 
-    @staticmethod
-    def nombre(s):
-        return "promedio 5 temporadas" if s == PROM else I.nombre(s)
+    def nombre(self, s):
+        return f"promedio de {len(self.completas)} temporadas" if s == PROM else I.nombre(s)
 
     def en_curso(self, a):
         return a not in self.completas
@@ -93,12 +97,14 @@ class Modelo:
     # --- precocidad térmica ----------------------------------------------
     def meta(self, contra=PROM):
         """GD que la serie de comparación lleva en la fecha de referencia."""
+        if self.ref is None:
+            return None
         return next((v for i, v in self.ac[contra] if i == self.ref), None)
 
     def adelanto(self, a, contra=PROM):
         """(días, alcanzó): negativo = a va antes que contra. Si aún no llega a la meta, compara al último día."""
         m, x, y = self.meta(contra), self.ac[a], self.ac[contra]
-        if not x or not y:
+        if not x or not y or m is None:
             return None, False
         i = primera(x, m) if m is not None else None
         if i is not None:
@@ -122,10 +128,14 @@ class Modelo:
         g = [v for i, v in self.ac[s] if n is None or i < n]
         return {**self._ind[k], "gdd": g[-1] if g else None}
 
-    def comparar(self, a, contra):
-        """[(clave, valor, referencia, desvío en DE)] al mismo largo de temporada."""
-        n = min(len(self.dias[a]), 365 if contra == PROM else len(self.dias[contra]))
-        n = None if n >= 365 else n
+    def hoy(self):
+        """Días que lleva la temporada en curso."""
+        return len(self.dias[self.actual])
+
+    def comparar(self, a, contra, hasta=None):
+        """[(clave, valor, referencia, desvío en DE)] al mismo largo de temporada, o hasta el día indicado."""
+        n = min(len(self.dias[a]), self.L if contra == PROM else len(self.dias[contra]), hasta or self.L)
+        n = None if n >= self.L else n
         x, y = self.indicadores(a, n), self.indicadores(contra, n)
         todas = [self.indicadores(c, n) for c in self.completas]
         out = []
@@ -143,6 +153,22 @@ class Modelo:
         p = [f"{INFO[k][0]} {fmt(v, INFO[k][2])} {INFO[k][1]} (contra {fmt(r, INFO[k][2])})" for k, v, r, _ in c]
         return "Lo más distinto: " + "; ".join(p) + "."
 
+    def acumulada(self, s, var):
+        """[(día, suma desde el inicio de la temporada)]; en PROM, media de las cinco temporadas."""
+        if s == PROM:
+            l = [self.acumulada(a, var) for a in self.completas]
+            return [(z[0][0], sum(v for _, v in z) / len(z)) for z in zip(*(x[:self.L] for x in l))] if l else []
+        t, out = 0.0, []
+        for i, d in enumerate(self.dias[s]):
+            t += d.get(var, 0)
+            out.append((i, t))
+        return out
+
+    def a_la_fecha(self, s, var, n):
+        """Suma de var en los primeros n días de la serie."""
+        l = self.acumulada(s, var)
+        return l[min(n, len(l)) - 1][1] if l else None
+
     def diaria(self, s, var):
         """[(día de temporada, valor)] día a día; en PROM, media de las cinco temporadas suavizada a 7 días."""
         if var == "gdd":
@@ -151,7 +177,7 @@ class Modelo:
             return [(i, d[var]) for i, d in enumerate(self.dias[s]) if var in d]
         k = PROM, var
         if k not in self._ind:
-            z = [sum(d[var] for d in f) / len(f) for f in zip(*(self.dias[a][:365] for a in self.completas))]
+            z = [sum(d[var] for d in f) / len(f) for f in zip(*(self.dias[a][:self.L] for a in self.completas))]
             self._ind[k] = [(i, sum(z[max(0, i - 3):i + 4]) / len(z[max(0, i - 3):i + 4])) for i in range(len(z))]
         return self._ind[k]
 
@@ -162,11 +188,13 @@ class Modelo:
         Devuelve (fecha, origen) con origen 'observado', 'pronóstico' o 'promedio'; None si no llega.
         """
         meta, ac = self.meta(), self.ac[self.actual]
+        if meta is None:
+            return None
         i = primera(ac, meta)
         ini = date(self.actual, I.MES_INICIO, 1)
         if i is not None:
             return ini + timedelta(i), "observado"
-        pos, t = ac[-1] if ac else (AGOSTO - 1, 0.0)
+        pos, t = ac[-1] if ac else (self.ini_gdd - 1, 0.0)
         for d in pron:
             q = I.dia_temporada(date.fromisoformat(d["f"]))
             if q == pos + 1 and I.temporada_de(date.fromisoformat(d["f"])) == self.actual:
