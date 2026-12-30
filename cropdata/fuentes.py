@@ -85,9 +85,10 @@ def _altura(altura):
 
 
 def normalizar(pron):
-    """Copias guardadas con la versión anterior de ECMWF (0,25°) siguen sirviendo hasta la próxima descarga."""
+    """Copias guardadas con la versión anterior de ECMWF (0,25°): se muestran mientras tanto, pero se piden de nuevo."""
     if pron and "ecmwf_ifs025" in pron.get("modelos", {}) and "ecmwf_ifs" not in pron["modelos"]:
         pron["modelos"]["ecmwf_ifs"] = pron["modelos"].pop("ecmwf_ifs025")
+        pron["emitido"] = "2000-01-01T00:00"  # vieja: la app la reemplaza apenas haya señal
     return pron
 
 
