@@ -6,6 +6,7 @@ mkdir -p prueba
 adb install -r "$APK" || exit 1
 adb shell settings put global hide_error_dialogs 1  # avisos del emulador que tapan la app
 adb logcat -c
+adb logcat -G 16M || true
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 
 cerrar_avisos() {  # el emulador recién encendido a veces muestra "Pixel Launcher no responde" sobre la app
@@ -33,6 +34,7 @@ tocar() {  # coordenadas en milésimas de la pantalla
 sleep 45; foto inicio
 tocar 300 940 5; foto clima
 tocar 500 940 5; foto pronostico
+echo "=== errores al abrir Pronóstico"; adb logcat -d | grep -E " python +:" | grep -A25 "Traceback" | grep -v mtdev | cut -c30-260 | head -60
 tocar 700 940 5; foto ndvi
 tocar 900 940 5; foto cosecha
 tocar 270 75 12; foto mapa
@@ -43,7 +45,7 @@ adb shell input swipe 950 1800 450 1800 300; sleep 3; foto horas  # deslizar las
 tocar 700 888 3; foto modelos  # despliega las opciones de la barra
 tocar 700 888 2                   # vuelve a plegar las opciones
 tocar 930 503 4; foto mapa_clima  # la X cierra el detalle: mapa del tiempo con partículas
-python3 - prueba/mapa_clima.png <<'COLOR' || ESTRES_MAL=1
+python3 - prueba/mapa_clima.png <<'COLOR' || COLOR_MAL=1
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB"); w, h = im.size
@@ -86,4 +88,5 @@ adb logcat -d > prueba/logcat.txt
 echo "=== registro de python"; grep -E " python +:|AndroidRuntime|FATAL|DEBUG +:" prueba/logcat.txt | grep -v extracting | tail -150
 [ -n "$VIVO" ] && echo "RESULTADO: la app sigue abierta (pid $VIVO)" || { echo "RESULTADO: la app se cerró"; exit 1; }
 grep -E " python +:.*Traceback" prueba/logcat.txt | grep -v mtdev && echo "AVISO: hubo trazas de error"
-exit $ESTRES_MAL
+[ -n "$COLOR_MAL" ] && echo "COLOR: el mapa del tiempo quedó gris"
+exit $(( ESTRES_MAL || ${COLOR_MAL:-0} ))
