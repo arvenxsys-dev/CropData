@@ -41,26 +41,42 @@ DIA = "DOM LUN MAR MIÉ JUE VIE SÁB".split()  # strftime %w
 MESES = "ene feb mar abr may jun jul ago sep oct nov dic".split()
 
 
+ESRI_SERV = "https://server.arcgisonline.com/ArcGIS/rest/services/%s/MapServer/tile/{z}/{y}/{x}"
+# estilo: (nombre, mapa base, rótulos encima o None)
+ESTILOS = {
+    "oscuro": ("Oscuro", "Canvas/World_Dark_Gray_Base", "Canvas/World_Dark_Gray_Reference"),
+    "relieve": ("Relieve", "Elevation/World_Hillshade_Dark", "Canvas/World_Dark_Gray_Reference"),
+    "satelite": ("Satélite", "World_Imagery", "Reference/World_Boundaries_and_Places"),
+    "atlas": ("Atlas", "NatGeo_World_Map", None),
+    "calles": ("Calles", "World_Street_Map", None),
+}
+
+
 class FuenteNoche(MapSource):
-    """Teselas de Esri armadas en una sola imagen: mapa gris oscuro con los nombres y límites integrados.
+    """Teselas de Esri armadas en una sola imagen: mapa base con los nombres y límites integrados.
 
     Un solo mapa: los nombres no pueden desalinearse al hacer zoom. La capa de color va encima, semitransparente.
     """
-    ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_%s/MapServer/tile/{z}/{y}/{x}"
 
-    def __init__(self, **k):
-        super().__init__(url=self.ESRI % "Base", cache_key="cropdata_noche2", image_ext="png", max_zoom=16, attribution="", **k)
+    def __init__(self, estilo="oscuro", **k):
+        self.estilo = estilo if estilo in ESTILOS else "oscuro"
+        _, self.base, self.rotulos = ESTILOS[self.estilo]
+        super().__init__(url=ESRI_SERV % self.base, cache_key="cropdata_" + self.estilo + "3", image_ext="png", max_zoom=16,
+                         attribution="", **k)
 
     def componer(self, z, x, y, archivo):
         import io
         import requests
         from PIL import Image
-        bajar = lambda capa: Image.open(io.BytesIO(requests.get(
-            (self.ESRI % capa).format(z=z, x=x, y=y), headers={"User-agent": "CropData"}, timeout=10).content))
-        base = bajar("Base").convert("RGBA")
-        base.alpha_composite(bajar("Reference").convert("RGBA"))
-        base = base.convert("RGB")
-        base.save(archivo)
+        bajar = lambda serv: Image.open(io.BytesIO(requests.get(
+            (ESRI_SERV % serv).format(z=z, x=x, y=y), headers={"User-agent": "CropData"}, timeout=10).content))
+        base = bajar(self.base).convert("RGBA")
+        if self.rotulos:
+            base.alpha_composite(bajar(self.rotulos).convert("RGBA"))
+        import os
+        tmp = f"{archivo}.{os.getpid()}.{id(base)}.png"  # se escribe aparte y se renombra: nadie lee un archivo a medias
+        base.convert("RGB").save(tmp)
+        os.replace(tmp, archivo)
 
 
 _original = Downloader._load_tile
@@ -86,7 +102,10 @@ def _cargar(self, tile):
         return _poner, (tile, im.size, im.tobytes())
     except Exception as e:  # archivo dañado: se borra y se vuelve a armar después
         print("Tesela dañada:", repr(e))
-        os.remove(tile.cache_fn)
+        try:
+            os.remove(tile.cache_fn)
+        except OSError:
+            pass
 
 
 def _poner(tile, size, datos):

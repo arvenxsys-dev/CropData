@@ -7,7 +7,7 @@ import requests
 from . import indicadores as I
 
 MODELOS = {  # clave Open-Meteo: (nombre, centro)
-    "ecmwf_ifs025": ("ECMWF", "Centro Europeo, modelo IFS"),
+    "ecmwf_ifs": ("ECMWF", "Centro Europeo, modelo IFS de 9 km (el mismo que muestra Windy)"),
     "icon_seamless": ("ICON", "DWD, Alemania"),
     "gfs_seamless": ("GFS", "NOAA, Estados Unidos"),
     "gem_seamless": ("GEM", "Servicio canadiense"),
@@ -79,19 +79,31 @@ HORARIAS = {"t": "temperature_2m", "st": "apparent_temperature", "hr": "relative
             "nu": "cloud_cover", "vv": "wind_speed_10m", "ra": "wind_gusts_10m", "dv": "wind_direction_10m"}
 
 
-def pronostico(lat, lon):
+def _altura(altura):
+    """Sin corrección ("modelo"): temperatura a la altura del terreno del modelo, como la muestra Windy."""
+    return {"elevation": "nan"} if altura == "modelo" else {}
+
+
+def normalizar(pron):
+    """Copias guardadas con la versión anterior de ECMWF (0,25°) siguen sirviendo hasta la próxima descarga."""
+    if pron and "ecmwf_ifs025" in pron.get("modelos", {}) and "ecmwf_ifs" not in pron["modelos"]:
+        pron["modelos"]["ecmwf_ifs"] = pron["modelos"].pop("ecmwf_ifs025")
+    return pron
+
+
+def pronostico(lat, lon, altura="lugar"):
     """Todos los modelos, hora a hora y en hora local; incluye los 7 días previos para empalmar con ERA5."""
     d = _get("api", "forecast", latitude=lat, longitude=lon, timezone="auto", past_days=7, forecast_days=16,
-             hourly=",".join(HORARIAS.values()), models=",".join(MODELOS))
-    return resumir_respuesta(d)
+             hourly=",".join(HORARIAS.values()), models=",".join(MODELOS), **_altura(altura))
+    return resumir_respuesta(d, altura=altura)
 
 
-def resumir_respuesta(d, ahora=None):
+def resumir_respuesta(d, ahora=None, altura="lugar"):
     h = d["hourly"]
     m = {k: {c: [None if x is None else round(x, 1) for x in h.get(f"{v}_{k}") or []] for c, v in HORARIAS.items()}
          for k in MODELOS}
     m = {k: v for k, v in m.items() if any(x is not None for x in v["t"]) and any(x is not None for x in v["pp"])}
-    return {"emitido": (ahora or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M"),
+    return {"emitido": (ahora or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M"), "altura": altura,
             "desfase": d.get("utc_offset_seconds", 0), "inicio": h["time"][0], "modelos": m}
 
 
@@ -126,7 +138,8 @@ def horas_pronostico(pron, modelo, lat, lon, paso=1):
     for i in range(max(0, int((hoy - ini).total_seconds() // 3600)), len(m["t"]), paso):
         if m["t"][i] is None:
             break
-        tramo = lambda c: [x for x in m[c][i:i + paso] if x is not None]
+        # lluvia y rachas del tramo que empieza a la hora mostrada: Open-Meteo anota a cada hora lo de la hora anterior
+        tramo = lambda c: [x for x in m[c][i + 1:i + 1 + paso] if x is not None]
         v = {c: (m[c][i] if i < len(m[c]) else None) for c in HORARIAS}
         v["pp"] = sum(tramo("pp")) if tramo("pp") else None
         v["ra"] = max(tramo("ra"), default=None)
@@ -142,7 +155,7 @@ GRILLA_N, GRILLA_DLAT, GRILLA_DLON = 9, .3, .4
 CAPAS_GRILLA = {"t": "temperature_2m", "vv": "wind_speed_10m", "dv": "wind_direction_10m", "pp": "precipitation", "nu": "cloud_cover"}
 
 
-def grilla(lat, lon, modelo):
+def grilla(lat, lon, modelo, altura="lugar"):
     """Pronóstico de un modelo en una grilla regular, para pintar capas en el mapa.
 
     Devuelve {modelo, inicio, desfase, lats (sur a norte), lons (oeste a este), horas: {var: [[fila][col]] por hora}}.
@@ -152,8 +165,8 @@ def grilla(lat, lon, modelo):
     lons = [round(lon + (j - h) * GRILLA_DLON, 3) for j in range(k)]
     d = _get("api", "forecast", latitude=",".join(str(a) for a in lats for _ in lons),
              longitude=",".join(str(b) for _ in lats for b in lons), timezone="auto", forecast_days=7,
-             hourly=",".join(CAPAS_GRILLA.values()), models=modelo)
-    return armar_grilla(d, lats, lons, modelo)
+             hourly=",".join(CAPAS_GRILLA.values()), models=modelo, **_altura(altura))
+    return {**armar_grilla(d, lats, lons, modelo), "altura": altura}
 
 
 def armar_grilla(d, lats, lons, modelo):

@@ -101,8 +101,8 @@ class DatosDemo(unittest.TestCase):
         self.assertTrue(all(len(x["h"]) == 24 for v in d.values() for x in v))
         ini = datetime.fromisoformat(p["inicio"]) + timedelta(days=7)
         with mock.patch.object(fuentes, "hora_local", return_value=ini + timedelta(hours=15)):
-            h1 = fuentes.horas_pronostico(p, "ecmwf_ifs025", -39.5, -72.5, 1)
-            h3 = fuentes.horas_pronostico(p, "ecmwf_ifs025", -39.5, -72.5, 3)
+            h1 = fuentes.horas_pronostico(p, "ecmwf_ifs", -39.5, -72.5, 1)
+            h3 = fuentes.horas_pronostico(p, "ecmwf_ifs", -39.5, -72.5, 3)
         self.assertEqual((h1[0]["hora"], h3[1]["hora"]), (ini, ini + timedelta(hours=3)))
         self.assertAlmostEqual(sum(h["pp"] for h in h1[:72]), sum(h["pp"] for h in h3[:24]), 6)
         self.assertEqual(h3[0]["ra"], max(h["ra"] for h in h1[:3]))
@@ -133,7 +133,7 @@ class DatosDemo(unittest.TestCase):
                  for i in range(n) for j in range(n)]
         r = mock.Mock(status_code=200, json=lambda: filas)
         with mock.patch.object(fuentes.requests, "get", return_value=r):
-            g = fuentes.grilla(-39.542, -72.509, "ecmwf_ifs025")
+            g = fuentes.grilla(-39.542, -72.509, "ecmwf_ifs")
         self.assertEqual(g["horas"]["t"][:2], d["horas"]["t"][:2])
         self.assertEqual((g["lats"][0], g["lons"][-1]), (d["lats"][0], d["lons"][-1]))
 

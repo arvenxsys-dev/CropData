@@ -28,7 +28,7 @@ from .. import diagnostico, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
 from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
 from . import graficos as G
-from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
+from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, ESTILOS, CapaClima, FuenteNoche, Leyenda, LineaTiempo, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -217,10 +217,12 @@ class CropDataApp(MDApp):
         self.capa_mapa, self.particulas = self.guardado.get("capa", "vv"), self.guardado.get("particulas", True)
         self.filas_tabla = self.guardado.get("filas", ["t", "st", "pp", "vv", "ra", "dv"])
         self.capas_abiertas = self.guardado.get("capas_abiertas", True)
+        self.estilo_p = self.guardado.get("estilo_p", "oscuro")
+        self.altura = self.guardado.get("altura", "lugar")  # temperatura a la altura del lugar o del modelo
         self.detalle, self.grilla, self.hora_mapa, self.intento_grilla = True, None, None, None
         self.panel, self.modo_tabla, self.ver_hora = False, self.guardado.get("modo", "basico"), None
         self.zoom, self.paso, self.intento_pron = (999, None, None), self.guardado.get("paso", 3), None
-        self.var, self.resp, self.modelo_pron, self.estilo = "gdd", "inicio", "ecmwf_ifs025", "Mapa"
+        self.var, self.resp, self.modelo_pron, self.estilo = "gdd", "inicio", "ecmwf_ifs", "Mapa"
         self.contra, self.aviso, self.estado, self.hallados = PROM, "", "", []
         self.demo = json.loads((DATA / "malalhue.json").read_text(encoding="utf-8"))
         self.ndvi = json.loads((DATA / "ndvi.json").read_text())
@@ -316,6 +318,7 @@ class CropDataApp(MDApp):
         self.pintar()
 
     def poner_pron(self, p):
+        p = fuentes.normalizar(p)
         self.pron = p if p and p.get("modelos") else None
         self.pron_dias = fuentes.dias_pronostico(self.pron) if self.pron else {}
 
@@ -385,6 +388,7 @@ class CropDataApp(MDApp):
             "cultivo": self.clave, "variedad": self.variedad, "propias": self.propias, "ajustes": self.ajustes,
             "tema": self.tema, "ver": [self.ver_prom, self.ver_otras], "paso": self.paso, "modo": self.modo_tabla, "capa": self.capa_mapa, "particulas": self.particulas,
             "filas": self.filas_tabla, "capas_abiertas": self.capas_abiertas,
+            "estilo_p": self.estilo_p, "altura": self.altura,
             "ciclo": self.ciclo, "alcance": self.alcance, "acum_lluvia": self.acum_lluvia,
             "lugar": self.archivo("lugar", self.lugar)})
 
@@ -804,7 +808,8 @@ class CropDataApp(MDApp):
     def refrescar_pron(self):
         """Baja el pronóstico si no hay o tiene más de 3 horas, sin insistir más de una vez cada 10 minutos."""
         ya = datetime.now()
-        if self.pron and fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(self.pron["emitido"]) < timedelta(hours=3):
+        if self.pron and self.pron.get("altura", "lugar") == self.altura and \
+                fuentes.hora_local({"desfase": 0}) - datetime.fromisoformat(self.pron["emitido"]) < timedelta(hours=3):
             return
         if self.intento_pron and ya - self.intento_pron < timedelta(minutes=10):
             return
@@ -824,7 +829,8 @@ class CropDataApp(MDApp):
                 self.escribir(self.archivo("pron", lugar), r)
                 self.poner_pron(r)
             self.pintar()
-        self.en_hilo(lambda: fuentes.pronostico(lugar["lat"], lugar["lon"]), listo)
+        alt = self.altura
+        self.en_hilo(lambda: fuentes.pronostico(lugar["lat"], lugar["lon"], alt), listo)
 
     aviso_pron = ""
 
@@ -1008,14 +1014,19 @@ class CropDataApp(MDApp):
         arriba.add_widget(ic("heart-outline", self.abrir_guardados))
         self.mapa_p = Mapa(self.marcar_en_pronostico, lat=self.demo["lat"], lon=self.demo["lon"], zoom=10,
                            cache_dir=str(self.dir / "mapas"), size_hint=(1, 1))
-        self.mapa_p.map_source = FuenteNoche(cache_dir=str(self.dir / "mapas"))
+        self.mapa_p.map_source = FuenteNoche(self.estilo_p, cache_dir=str(self.dir / "mapas"))
         self.mapa_p.background_color = (.16, .16, .17, 1)
         self.capa = CapaClima(self.mapa_p)
         self.mapa_p.add_layer(self.capa)
         self.pin_p = MapMarker(lat=self.demo["lat"], lon=self.demo["lon"])
         self.mapa_p.add_marker(self.pin_p)
         self.capas_btn = MDBoxLayout(orientation="vertical", size_hint=(None, None), width=dp(52), adaptive_height=True,
-                                     spacing=dp(6), pos_hint={"right": .98, "top": .97})
+                                     spacing=dp(6), pos_hint={"top": .97})
+        # pestaña en la orilla: despliega o esconde el menú de capas hacia la derecha
+        self.pestana_capas = Boton(size_hint=(None, None), size=(dp(22), dp(52)), radius=[dp(8), 0, 0, dp(8)],
+                                   md_bg_color=(.12, .12, .13, .82), padding=0)
+        self.pestana_capas.bind(on_release=lambda *_: self.alternar_capas())
+        self.capas_btn.bind(x=lambda *_: self._mover_pestana(), top=lambda *_: self._mover_pestana())
         self.ley_mapa = Leyenda(pos_hint={"center_x": .5, "y": .015})
         self.linea = None
         self.cerrar_det = Boton(size_hint=(None, None), size=(dp(34), dp(34)), radius=[dp(17)] * 4, md_bg_color=G.hx("#c62828"),
@@ -1033,9 +1044,10 @@ class CropDataApp(MDApp):
         self.pendiente = False
         self.zona_mapa = RelativeLayout()  # MapView solo dibuja bien si su origen es (0, 0)
         self.mapa_p.bind(size=lambda m, _: Clock.schedule_once(lambda *_: (m.center_on(*self.centro_mapa), m.trigger_update(True)), 0))
+        self.zona_mapa.bind(width=lambda *_: self._ubicar_capas(False))
         credito = MDLabel(text="Mapas © Esri. Pronóstico: Open-Meteo", theme_font_size="Custom", font_size="9sp", theme_text_color="Custom",
                           text_color=(1, 1, 1, .7), adaptive_size=True, pos_hint={"x": .02, "top": .99})
-        for w in (self.mapa_p, self.capa.encima, self.capas_btn, self.insignia, credito):
+        for w in (self.mapa_p, self.capa.encima, self.capas_btn, self.pestana_capas, self.insignia, credito):
             self.zona_mapa.add_widget(w)
         self.pron_abajo = MDBoxLayout(orientation="vertical", adaptive_height=True)
         for w in (arriba, self.zona_mapa, self.pron_abajo):
@@ -1068,7 +1080,7 @@ class CropDataApp(MDApp):
         self.pildora_txt.text = t
         self.pildora.md_bg_color = G.PRIMARIO
         self.pildora.width = min(dp(330), dp(40 + 7.4 * len(t)))
-        self.mapa_p.paneles = [self.insignia, self.capas_btn, self.ley_mapa, self.cerrar_det] + ([self.pildora] if t else []) + \
+        self.mapa_p.paneles = [self.insignia, self.capas_btn, self.pestana_capas, self.ley_mapa, self.cerrar_det] + ([self.pildora] if t else []) + \
             ([self.linea] if self.linea else [])
         if self.pildora.parent:
             self.zona_mapa.remove_widget(self.pildora)
@@ -1137,7 +1149,9 @@ class CropDataApp(MDApp):
         """Usa la copia guardada si es de este modelo y tiene menos de 3 horas; si no, la baja."""
         mod = self.modelo_pron
         n = self.archivo(f"grilla_{mod}", self.lugar)
-        g = self.leer(n, None) or (json.loads((DATA / "grilla.json").read_text()) if self.es_demo and mod == "ecmwf_ifs025" else None)
+        g = self.leer(n, None) or (json.loads((DATA / "grilla.json").read_text()) if self.es_demo and mod == "ecmwf_ifs" else None)
+        if g and g.get("altura", "lugar") != self.altura:
+            g = None if not self.grilla or self.grilla.get("altura", "lugar") != self.altura else self.grilla
         if g and g is not self.grilla and g.get("modelo") == mod:
             self.poner_grilla(g)
             self.pintar_mapa_clima()
@@ -1152,7 +1166,8 @@ class CropDataApp(MDApp):
                 self.escribir(n, r)
                 self.poner_grilla(r)
                 self.pintar_pronostico() if self.sm.current == "Pronóstico" else None
-        self.en_hilo(lambda: fuentes.grilla(lugar["lat"], lugar["lon"], mod), listo)
+        alt = self.altura
+        self.en_hilo(lambda: fuentes.grilla(lugar["lat"], lugar["lon"], mod, alt), listo)
 
     def pintar_mapa_clima(self):
         """Capa de color, botones de capas, leyenda y línea de tiempo (esta última solo con el detalle cerrado)."""
@@ -1162,20 +1177,16 @@ class CropDataApp(MDApp):
         self.capa.c_fondo.a = ALFA if g else 0
         self.capas_btn.clear_widgets()
         capas = (("vv", "weather-windy"), ("t", "thermometer"), ("pp", "weather-pouring"), ("nu", "weather-cloudy"))
-        for k, ic in capas:  # plegados: solo la capa en uso
-            if self.capas_abiertas or k == self.capa_mapa:
-                self.capas_btn.add_widget(self.boton_capa(ic, {"t": "Temp."}.get(k, CAPAS_CLIMA[k][0]), k == self.capa_mapa,
-                                                          lambda k=k: self.elegir_capa(k)))
-        if self.capas_abiertas:
-            self.capas_btn.add_widget(self.boton_capa("transit-connection-variant", "Partíc.", self.particulas, self.alternar_particulas))
-        pestana = Boton(size_hint=(None, None), size=(dp(52), dp(24)), radius=[dp(8)] * 4, md_bg_color=(.12, .12, .13, .78))
-        i = self._icono_plano("chevron-up" if self.capas_abiertas else "chevron-down", None, 18)
-        i.pos_hint = {"center_x": .5, "center_y": .5}
-        pestana.add_widget(MDBoxLayout())
-        pestana.add_widget(i)
-        pestana.add_widget(MDBoxLayout())
-        pestana.bind(on_release=lambda *_: self.alternar_capas())
-        self.capas_btn.add_widget(pestana)
+        for k, ic in capas:
+            self.capas_btn.add_widget(self.boton_capa(ic, {"t": "Temp."}.get(k, CAPAS_CLIMA[k][0]), k == self.capa_mapa,
+                                                      lambda k=k: self.elegir_capa(k)))
+        self.capas_btn.add_widget(self.boton_capa("transit-connection-variant", "Partíc.", self.particulas, self.alternar_particulas))
+        self.capas_btn.add_widget(self.boton_capa("map-outline", ESTILOS[self.estilo_p][0], False, self.abrir_estilos))
+        self.pestana_capas.clear_widgets()
+        i = self._icono_plano("chevron-right" if self.capas_abiertas else "chevron-left", None, 18)
+        i.pos_hint = {"center_y": .5}
+        self.pestana_capas.add_widget(i)
+        self._ubicar_capas(False)
         for w in (self.ley_mapa, self.cerrar_det):
             if w.parent:
                 w.parent.remove_widget(w)
@@ -1213,10 +1224,61 @@ class CropDataApp(MDApp):
         b.bind(on_release=lambda *_: accion())
         return b
 
+    def elegir_altura(self, a):
+        """La temperatura se corrige a la altura real del lugar, o se deja a la del terreno del modelo (lo que hace Windy)."""
+        if a == self.altura:
+            return
+        self.altura = a
+        self.guardar_estado()
+        self.intento_pron = self.intento_grilla = None
+        self.actualizar_pron()
+        self.refrescar_grilla()
+
     def alternar_capas(self):
         self.capas_abiertas = not self.capas_abiertas
         self.guardar_estado()
-        self.pintar_mapa_clima()
+        self.pestana_capas.clear_widgets()
+        i = self._icono_plano("chevron-right" if self.capas_abiertas else "chevron-left", None, 18)
+        i.pos_hint = {"center_y": .5}
+        self.pestana_capas.add_widget(i)
+        self._ubicar_capas(True)
+
+    def _ubicar_capas(self, animar):
+        """Abierto: el menú pegado a la orilla derecha. Cerrado: fuera de la pantalla, solo se ve la pestaña."""
+        from kivy.animation import Animation
+        W = self.zona_mapa.width
+        x = W - self.capas_btn.width - dp(8) if self.capas_abiertas else W + dp(4)
+        Animation.cancel_all(self.capas_btn, "x")
+        if animar:
+            Animation(x=x, d=.22, t="out_quad").start(self.capas_btn)
+        else:
+            self.capas_btn.x = x
+
+    def _mover_pestana(self):
+        p, c = self.pestana_capas, self.capas_btn
+        p.x = min(c.x, self.zona_mapa.width) - p.width - (dp(2) if self.capas_abiertas else 0)
+        p.top = c.top
+
+    def abrir_estilos(self):
+        """Elegir el mapa de fondo del pronóstico."""
+        notas = {"oscuro": "Gris oscuro, los colores del tiempo resaltan más.",
+                 "relieve": "Cerros y valles sombreados, como el mapa de Windy.",
+                 "satelite": "Imagen satelital con nombres y límites.",
+                 "atlas": "Estilo de atlas clásico, con relieve y colores suaves.",
+                 "calles": "Mapa de calles y caminos."}
+        h = None
+
+        def elegir(k):
+            h.dismiss()
+            self.estilo_p = k
+            self.guardar_estado()
+            self.mapa_p.map_source = FuenteNoche(k, cache_dir=str(self.dir / "mapas"))
+            self.mapa_p.trigger_update(True)
+            self.pintar_mapa_clima()
+        filas = [caja(self.boton(n, k == self.estilo_p, lambda k=k: elegir(k)), texto(notas[k], 12, G.SUAVE), sep=2)
+                 for k, (n, _, _) in ESTILOS.items()]
+        h = Hoja("Mapa de fondo", filas + [texto("Mapas © Esri y colaboradores. Se descargan al verlos y quedan guardados.", 11, G.SUAVE)])
+        h.open()
 
     def alternar_fila(self, k):
         f = self.filas_tabla
@@ -1340,6 +1402,9 @@ class CropDataApp(MDApp):
             linea([ficha({"st": "Sens.", "dv": "Dirección", "t": "Temp."}.get(k, n), k in self.filas_tabla,
                          lambda k=k: self.alternar_fila(k), "check" if k in self.filas_tabla else "plus")
                    for k, n, *_ in TablaHoras.OPCIONALES]),
+            linea([ficha("Altura del lugar" + (f" ({fmt(self.lugar['alt'])} m)" if self.lugar.get("alt") is not None else ""),
+                         self.altura == "lugar", lambda: self.elegir_altura("lugar")),
+                   ficha("Altura del modelo (como Windy)", self.altura == "modelo", lambda: self.elegir_altura("modelo"))]),
             linea([ficha("Cada 1 h", self.paso == 1, lambda: self.elegir_paso(1)), ficha("Cada 3 h", self.paso == 3, lambda: self.elegir_paso(3)),
                    ficha("Resumen de 7 días", False, self.abrir_semana, "table")]),
             texto(nota, 10.5, (1, 1, 1, .85)), sep=2, padding=(dp(8), dp(2), dp(8), dp(8)), md_bg_color=G.PRIMARIO)
