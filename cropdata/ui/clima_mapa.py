@@ -162,7 +162,6 @@ class CapaClima(Widget):
         self.grilla, self.capa, self.hora, self.particulas_on = None, "vv", 0, True
         self.rect, self._tex, self._clave, self._uv = None, None, None, None
         self.parts = []
-        self.recorte = recortar(self)
         with self.canvas:
             Color(.13, .14, .16, 1)  # fuera de la grilla
             self.g_vacio = Rectangle()
@@ -233,7 +232,7 @@ class CapaClima(Widget):
     def reposition(self):
         mv = self.parent_mapa
         self.g_vacio.pos, self.g_vacio.size = mv.pos, mv.size
-        for r in (*self.recorte, *self.encima.recorte):
+        for r in self.encima.recorte:
             r.pos, r.size = mv.pos, mv.size
         if not self.grilla:
             self.g_fondo.size = (0, 0)
@@ -249,7 +248,17 @@ class CapaClima(Widget):
         viejo = self.rect
         self.rect = (x0, y0, x1 - x0, y1 - y0)
         self.g_fondo.texture = self.textura()
-        self.g_fondo.pos, self.g_fondo.size = (x0, y0), (x1 - x0, y1 - y0)
+        # recorte a mano al área del mapa (sin stencil: en Android dejaba la capa sin dibujar)
+        mx, my, mw, mh = mv.x, mv.y, mv.width, mv.height
+        ax, bx = max(x0, mx), min(x1, mx + mw)
+        ay, by = max(y0, my), min(y1, my + mh)
+        if bx <= ax or by <= ay:
+            self.g_fondo.size = (0, 0)
+        else:
+            w, h = x1 - x0, y1 - y0
+            u0, u1, v0, v1 = (ax - x0) / w, (bx - x0) / w, (ay - y0) / h, (by - y0) / h
+            self.g_fondo.pos, self.g_fondo.size = (ax, ay), (bx - ax, by - ay)
+            self.g_fondo.tex_coords = (u0, v0, u1, v0, u1, v1, u0, v1)
         if viejo and viejo[2] and self.parts:  # mover las partículas con el mapa
             ax, ay = self.rect[2] / viejo[2], self.rect[3] / viejo[3]
             for p in self.parts:

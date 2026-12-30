@@ -47,10 +47,10 @@ python3 - prueba/mapa_clima.png <<'COLOR' || ESTRES_MAL=1
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB"); w, h = im.size
-p = [im.getpixel((int(w * x), int(h * y))) for x in (.15, .3, .45) for y in (.25, .32, .4)]
+p = [im.getpixel((int(w * x), int(h * y))) for x in (.25, .38, .65) for y in (.15, .21, .27)]
 gris = sum(abs(r - g) + abs(g - b) < 12 for r, g, b in p)
 print("COLOR del mapa", p[:3], "puntos grises", gris, "de", len(p))
-sys.exit(1 if gris > 6 else 0)
+sys.exit(1 if gris > 3 else 0)
 COLOR
 tocar 930 200 3; foto capa_temp   # capa de temperatura
 grep_punto=$(adb logcat -d | grep -oE "archive\?latitude=[-0-9.]+&longitude=[-0-9.]+" | tail -1); echo "PUNTO CONSULTADO $grep_punto"
