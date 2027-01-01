@@ -35,6 +35,19 @@ def fmt(v, dec=0, signo=False):
     return s.replace(",", "_").replace(".", ",").replace("_", ".").replace("-", "−")
 
 
+def con_temporada(registros):
+    """Cosechas con la temporada calculada desde su fecha, según la temporada elegida ahora.
+
+    La guardada puede venir de otra elección de meses; las que caen fuera de la temporada se omiten.
+    """
+    out = []
+    for r in registros:
+        f = date.fromisoformat(r["inicio"])
+        if I.en_ciclo(f.month):
+            out.append({**r, "temporada": I.temporada_de(f)})
+    return out
+
+
 def pearson(x, y):
     n = len(x)
     if n < 3:
@@ -148,11 +161,6 @@ class Modelo:
             out.append((k, x[k], y[k], (x[k] - y[k]) / de if de else 0))
         return out
 
-    def lectura(self, a, contra):
-        c = sorted(self.comparar(a, contra), key=lambda t: -abs(t[3]))[:2]
-        p = [f"{INFO[k][0]} {fmt(v, INFO[k][2])} {INFO[k][1]} (contra {fmt(r, INFO[k][2])})" for k, v, r, _ in c]
-        return "Lo más distinto: " + "; ".join(p) + "."
-
     def acumulada(self, s, var):
         """[(día, suma desde el inicio de la temporada)]; en PROM, media de las cinco temporadas."""
         if s == PROM:
@@ -212,7 +220,7 @@ class Modelo:
     # --- contraste con cosecha -------------------------------------------
     def contraste(self, registros, respuesta):
         """[(r, clave)] de cada indicador con 'kg' o 'inicio', mayor |r| primero, y número de pares."""
-        reg = [r for r in registros if r["temporada"] in self.completas]
+        reg = [r for r in con_temporada(registros) if r["temporada"] in self.completas]
         y = [r["kg"] if respuesta == "kg" else I.dia_temporada(date.fromisoformat(r["inicio"])) for r in reg]
         ind = [self.indicadores(r["temporada"]) for r in reg]
         cols = [("adelanto", [self.adelanto(r["temporada"])[0] for r in reg])] + [(k, [i[k] for i in ind]) for k in INFO]

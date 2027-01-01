@@ -5,6 +5,7 @@ interpolada sobre el mapa y las partículas se mueven con el viento interpolado,
 No usa Fbo ni shaders propios: el controlador Adreno cierra la app con ellos (ver KivyMD #1900).
 """
 import random
+import time
 from datetime import datetime, timedelta
 from math import cos, radians, sin, sqrt
 
@@ -429,6 +430,7 @@ class Rotulos(MapLayer):
         super().__init__(**k)
         self.mv, self.carpeta, self.serv = mapa, carpeta, None
         self.tex, self.rects, self.pend = {}, {}, set()  # rects: clave -> (Color, Rectangle)
+        self.fallos = {}  # clave -> hora del último fallo: sin señal no se reintenta en cada cuadro
         with self.canvas:
             PushMatrix()
             self.mat = MatrixInstruction()
@@ -442,7 +444,7 @@ class Rotulos(MapLayer):
             return
         self.serv = serv
         self.grupo.clear()
-        self.tex, self.rects, self.pend = {}, {}, set()
+        self.tex, self.rects, self.pend, self.fallos = {}, {}, set(), {}
         self.reposition()
 
     def archivo(self, z, x, y):
@@ -468,7 +470,7 @@ class Rotulos(MapLayer):
                 self.grupo.add(c)
                 self.grupo.add(r)
                 self.rects[k] = (c, r)
-            elif k not in self.pend:
+            elif k not in self.pend and time.time() - self.fallos.get(k, 0) > 30:
                 self.pedir(k, t.map_source.get_row_count(t.zoom) - t.tile_y - 1)
         for k in [k for k in self.rects if k not in vivas]:
             c, r = self.rects.pop(k)
@@ -485,15 +487,18 @@ class Rotulos(MapLayer):
 
     def recibir(self, serv, k, tam, datos):
         self.pend.discard(k)
-        if serv != self.serv or datos is None:
+        if serv != self.serv:
+            return
+        if datos is None:
+            self.fallos[k] = time.time()
             return
         from kivy.graphics.texture import Texture
         t = Texture.create(size=tam, colorfmt="rgba")
         t.blit_buffer(datos, colorfmt="rgba", bufferfmt="ubyte")
         t.flip_vertical()
         self.tex[k] = t
-        if len(self.tex) > 220:  # memoria: se olvidan las que no están a la vista
-            for v in [v for v in self.tex if v not in self.rects][:80]:
+        if len(self.tex) > 60:  # memoria: cada una ocupa unos 260 KB; se olvidan las que no están a la vista
+            for v in [v for v in self.tex if v not in self.rects][:20]:
                 del self.tex[v]
         self.reposition()
 
@@ -502,17 +507,9 @@ class Rotulos(MapLayer):
 
 
 def _bajar_rotulo(capa, serv, k, fila, ruta):
-    import os
     from PIL import Image
     try:
-        if not os.path.exists(ruta):
-            import requests
-            r = requests.get((ESRI_SERV % serv).format(z=k[0], x=k[1], y=fila), headers={"User-agent": "CropData"}, timeout=10)
-            r.raise_for_status()
-            tmp = f"{ruta}.{os.getpid()}.{id(r)}"
-            with open(tmp, "wb") as f:
-                f.write(r.content)
-            os.replace(tmp, ruta)
+        _guardar_rotulo(serv, k[0], k[1], fila, ruta)
         im = Image.open(ruta).convert("RGBA")
         return capa.recibir, (serv, k, im.size, im.tobytes())
     except Exception as e:
@@ -547,7 +544,7 @@ def precargar(mv, rotulos=None):
                 if rotulos and rotulos.serv:
                     r = rotulos.archivo(z, x, fila)
                     if not os.path.exists(r):
-                        dl.submit(_guardar_rotulo, rotulos.serv, z, x, fila, r)
+                        dl.submit(_precargar_rotulo, rotulos.serv, z, x, fila, r)
 
 
 def _guardar_tesela(ms, z, x, fila, f):
@@ -557,18 +554,25 @@ def _guardar_tesela(ms, z, x, fila, f):
         pass
 
 
-def _guardar_rotulo(serv, z, x, fila, ruta):
-    import os
-    import requests
+def _precargar_rotulo(*a):
     try:
-        r = requests.get((ESRI_SERV % serv).format(z=z, x=x, y=fila), headers={"User-agent": "CropData"}, timeout=10)
-        r.raise_for_status()
-        tmp = f"{ruta}.{os.getpid()}.{id(r)}"
-        with open(tmp, "wb") as fh:
-            fh.write(r.content)
-        os.replace(tmp, ruta)
+        _guardar_rotulo(*a)
     except Exception:
-        pass
+        pass  # la precarga es un extra: si falla, se baja cuando se mire
+
+
+def _guardar_rotulo(serv, z, x, fila, ruta):
+    """Baja el rótulo si no está guardado. Lanza el error: quien llama decide si le importa."""
+    import os
+    if os.path.exists(ruta):
+        return
+    import requests
+    r = requests.get((ESRI_SERV % serv).format(z=z, x=x, y=fila), headers={"User-agent": "CropData"}, timeout=10)
+    r.raise_for_status()
+    tmp = f"{ruta}.{os.getpid()}.{id(r)}"  # se escribe aparte y se renombra: nadie lee un archivo a medias
+    with open(tmp, "wb") as fh:
+        fh.write(r.content)
+    os.replace(tmp, ruta)
 
 
 class Leyenda(Widget):

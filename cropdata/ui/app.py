@@ -26,7 +26,7 @@ from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
 from .. import diagnostico, widget, fuentes, indicadores as I
 from ..cultivos import CULTIVOS, VARIEDADES, cultivo
-from ..modelo import EJEMPLO, INFO, PROM, Modelo, fmt, r_critico
+from ..modelo import EJEMPLO, INFO, PROM, Modelo, con_temporada, fmt, r_critico
 from . import graficos as G
 from .clima_mapa import ALFA, CAPAS as CAPAS_CLIMA, ESTILOS, CapaClima, FuenteNoche, Rotulos, Leyenda, LineaTiempo, hora_inicio
 from .ventana import OSCURO, Deslizador, GraficoTiempo, TablaHoras, TiraDias
@@ -173,14 +173,16 @@ class Mapa(MapView):
 
 
 class Resguardo(ExceptionHandler):
-    """Un error en una pantalla se anota y la app sigue; si se repite sin parar, la deja cerrar."""
+    """Un error en una pantalla se anota y la app sigue; si hay más de 20 en un minuto, la deja cerrar."""
 
-    veces = 0
+    veces = []  # horas de los errores recientes
 
     def handle_exception(self, inst):
-        self.veces += 1
+        import time
+        ya = time.time()
+        self.veces = [t for t in self.veces if ya - t < 60] + [ya]
         diagnostico.anotar((type(inst), inst, inst.__traceback__))
-        return ExceptionManager.PASS if self.veces <= 20 else ExceptionManager.RAISE
+        return ExceptionManager.PASS if len(self.veces) <= 20 else ExceptionManager.RAISE
 
 
 class CropDataApp(MDApp):
@@ -190,6 +192,7 @@ class CropDataApp(MDApp):
         self.theme_cls.theme_style = "Light"
         self.dir = Path(self.user_data_dir)
         Clock.schedule_once(lambda *_: widget.probar(str(self.dir)), 25)  # solo actúa en la prueba del emulador
+        threading.Thread(target=fuentes.podar, args=(str(self.dir / "mapas"),), daemon=True).start()
         self.informe = diagnostico.iniciar(self.dir)
         ExceptionManager.add_handler(Resguardo())
         self.cambio, self.pintado = 0, {}  # evita rehacer una pestaña si nada cambió
@@ -274,13 +277,10 @@ class CropDataApp(MDApp):
 
     # --- datos guardados --------------------------------------------------
     def leer(self, n, defecto):
-        try:
-            return json.loads((self.dir / n).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return defecto
+        return fuentes.leer_json(self.dir / n, defecto)
 
     def escribir(self, n, d):
-        (self.dir / n).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        fuentes.escribir_json(self.dir / n, d)
 
     @property
     def llave(self):
@@ -849,12 +849,6 @@ class CropDataApp(MDApp):
     aviso_pron = ""
 
     # --- pantallas -------------------------------------------------------------
-    def frase(self, a, contra):
-        d, meta = self.m.adelanto(a, contra)
-        if d is None or (not meta and not self.m.en_curso(a)):
-            return "No alcanza la suma de cosecha"
-        return "A la par" if d == 0 else f"{abs(d)} días {'antes' if d < 0 else 'después'}"
-
     def gd_al_dia(self, s, n):
         """Grados día acumulados en los primeros n días de la serie."""
         v = [x for i, x in self.m.ac[s] if i < n]
@@ -1514,6 +1508,7 @@ class CropDataApp(MDApp):
                                 "Se reemplazan al guardar tu primer registro.", 13), color=G.hx("#ffe9b8"))
         yield self.fila([self.boton("Precocidad", self.resp == "inicio", lambda: self.elegir("resp", "inicio")),
                          self.boton("Rendimiento", self.resp == "kg", lambda: self.elegir("resp", "kg"))])
+        reg = con_temporada(reg)
         orden = sorted(reg, key=lambda r: r["temporada"])
         if not orden:
             yield tarjeta(texto(f"Aún no hay cosechas de {self.rotulo(self.cultivo())} en este lugar.", 15))
@@ -1551,13 +1546,14 @@ class CropDataApp(MDApp):
         try:
             t, kg = int(c["temporada"].text), float(c["kg"].text.replace(",", "."))
             f = date.fromisoformat(c["inicio"].text.strip())
-            if t not in self.m.completas or I.temporada_de(f) != t or not 0 < kg < 1e6:
+            if t not in self.m.completas or not I.en_ciclo(f.month) or I.temporada_de(f) != t or not 0 < kg < 1e6:
                 raise ValueError
         except ValueError:
-            self.aviso = "Revisa los datos: la fecha debe caer en la temporada (mayo a abril) y ser una de las cinco."
+            self.aviso = (f"Revisa los datos: la fecha debe caer en la temporada ({self.texto_ciclo()}) "
+                          "y ser una de las completas.")
         else:
             self.aviso = ""
-            reg = [r for r in self.registros.get(self.llave, []) if r["temporada"] != t]
+            reg = [r for r in con_temporada(self.registros.get(self.llave, [])) if r["temporada"] != t]
             self.registros[self.llave] = reg + [{"temporada": t, "inicio": f.isoformat(), "kg": kg}]
             self.escribir("cosechas.json", self.registros)
         self.pintar()

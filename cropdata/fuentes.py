@@ -1,4 +1,6 @@
 """Acceso a Open-Meteo: buscador, clima histórico (ERA5) y pronóstico por modelo."""
+import json
+import os
 from datetime import date, datetime, timedelta, timezone
 from math import asin, cos, pi, radians, sin, sqrt
 
@@ -37,6 +39,42 @@ def _get(host, ruta, **p):
         raise ErrorFuente("Se agotó el cupo gratuito de consultas. Intenta más tarde." if "limit" in razon.lower()
                           else f"Open-Meteo respondió: {razon or r.status_code}")
     return d
+
+
+def leer_json(ruta, defecto):
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return defecto
+
+
+def escribir_json(ruta, d):
+    """A un temporal y luego se renombra: si Android cierra la app a mitad, el archivo anterior queda intacto."""
+    tmp = f"{ruta}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, ruta)
+
+
+def podar(carpeta, tope=150e6, queda=100e6):
+    """Si los mapas guardados pasan de `tope` bytes, borra los más viejos hasta dejar `queda`."""
+    try:
+        arch = [e for e in os.scandir(carpeta) if e.is_file()]
+    except OSError:
+        return
+    datos = [(e.stat().st_mtime, e.stat().st_size, e.path) for e in arch]
+    total = sum(t for _, t, _ in datos)
+    if total <= tope:
+        return
+    for _, t, ruta in sorted(datos):
+        try:
+            os.remove(ruta)
+        except OSError:
+            continue
+        total -= t
+        if total <= queda:
+            break
 
 
 def buscar(nombre):

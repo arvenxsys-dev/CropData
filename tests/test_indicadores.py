@@ -142,6 +142,43 @@ class DatosDemo(unittest.TestCase):
         with mock.patch.object(fuentes.requests, "get", return_value=r), self.assertRaisesRegex(fuentes.ErrorFuente, "cupo"):
             fuentes.clima(-39, -72)
 
+    def test_cosechas_siguen_la_temporada_elegida(self):
+        """Una cosecha de enero guardada como 2024 (may-abr) debe cruzarse con 2025 si la temporada pasa a ene-dic."""
+        from cropdata.modelo import con_temporada
+        reg = [{"temporada": 2024, "inicio": "2025-01-10", "kg": 1}, {"temporada": 2024, "inicio": "2024-12-20", "kg": 2}]
+        try:
+            self.assertEqual([r["temporada"] for r in con_temporada(reg)], [2024, 2024])
+            I.fijar_ciclo(1, 12)
+            self.assertEqual([r["temporada"] for r in con_temporada(reg)], [2025, 2024])
+            I.fijar_ciclo(1, 6)  # diciembre queda fuera de la temporada
+            self.assertEqual([r["kg"] for r in con_temporada(reg)], [1])
+        finally:
+            I.fijar_ciclo(5, 4)
+
+    def test_escritura_no_deja_archivo_cortado(self):
+        import os
+        import tempfile
+        ruta = os.path.join(tempfile.mkdtemp(), "cosechas.json")
+        fuentes.escribir_json(ruta, {"a": [1]})
+        with mock.patch.object(fuentes.json, "dump", side_effect=lambda d, f, **k: (f.write("{corta"), 1 / 0)):
+            with self.assertRaises(ZeroDivisionError):  # se corta a mitad de escribir
+                fuentes.escribir_json(ruta, {"a": []})
+        self.assertEqual(fuentes.leer_json(ruta, None), {"a": [1]})
+
+    def test_podar_mapas(self):
+        import os
+        import tempfile
+        podar = fuentes.podar
+        d = tempfile.mkdtemp()
+        for i in range(5):
+            with open(os.path.join(d, f"t{i}.png"), "wb") as f:
+                f.write(b"x" * 100)
+            os.utime(os.path.join(d, f"t{i}.png"), (i, i))
+        podar(d, tope=600)
+        self.assertEqual(len(os.listdir(d)), 5)
+        podar(d, tope=400, queda=250)
+        self.assertEqual(sorted(os.listdir(d)), ["t3.png", "t4.png"])  # se van las más viejas
+
     def test_altura_por_punto_en_grilla(self):
         """Open-Meteo responde 400 si en una consulta de varios puntos hay una sola altura."""
         visto = {}
